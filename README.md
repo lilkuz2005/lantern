@@ -53,3 +53,5 @@ The engine leaves `Print`'s plate origin unset; the wrapper must set it or print
 
 ElegooSlicer, OrcaSlicer, BambuStudio, PrusaSlicer and Slic3r are AGPL-3.0, so Lantern as a whole is AGPL-3.0 from version 0.3.0.
 You may use it freely; anyone you give the app to must be able to get this source.
+
+Made by lilkuz2005 with help from Claude.
