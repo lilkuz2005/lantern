@@ -1,0 +1,13 @@
+# Private: never commit the signing key
+*.jks
+*.keystore
+signing.properties
+
+build/
+.gradle/
+.kotlin/
+.idea/
+node_modules/
+local.properties
+*.log
+*.apk
