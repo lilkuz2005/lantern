@@ -46,6 +46,8 @@ You need a 64-bit ARM phone with Android 10 or later, on the same network as the
 
 **Use it at your own risk.** Check the layers before you print, and don't leave a printer running unattended.
 
+See the [change log](CHANGELOG.md) for what's new in each version.
+
 ## Building
 
 Build: `gradle assembleRelease` with JDK 17+ and Android SDK 35 (set `sdk.dir` in local.properties).
