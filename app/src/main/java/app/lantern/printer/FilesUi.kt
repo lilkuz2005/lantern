@@ -15,6 +15,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -84,7 +86,7 @@ private fun FileRow(hub: Hub, storage: String, file: PrintFile, printing: Boolea
         Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Thumb(hub, storage, file.name, 72)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(file.name.removeSuffix(".gcode"), maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
+                Text(niceName(file.name), maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
                 Text(facts(file), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                     file.colors.map { it.color }.distinct().take(8).forEach { Swatch(it, 16) }
@@ -113,7 +115,7 @@ fun FileSheet(hub: Hub, settings: Settings, file: PrintFile, onClose: () -> Unit
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Thumb(hub, storage, file.name, 112)
                 Column {
-                    Text(file.name.removeSuffix(".gcode"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                    Text(niceName(file.name), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                     Text(facts(file), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
@@ -124,8 +126,11 @@ fun FileSheet(hub: Hub, settings: Settings, file: PrintFile, onClose: () -> Unit
                     ToggleRow("Let the printer choose slots", null, auto) { auto = it }
                     if (!auto) file.colors.forEach { c ->
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Swatch(c.color, 24)
-                            Text(if (file.colors.size == 1) "Print with" else "Color ${c.tool + 1}", Modifier.width(80.dp))
+                            // The color it will really print in. With several colors, the file's own stays beside it so you can tell which part is which.
+                            val chosen = picks[c.tool]?.color ?: c.color
+                            if (file.colors.size > 1 && colorDistance(chosen, c.color) > 1) { Swatch(c.color, 24); Text("→", Modifier.semantics { contentDescription = "prints as" }) }
+                            Swatch(chosen, 24)
+                            Text(if (file.colors.size == 1) "Print with" else "Color ${c.tool + 1}", Modifier.width(72.dp))
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 loaded.forEach { t -> FilterChip(picks[c.tool]?.slot == t.slot, { picks = picks + (c.tool to t) }, { Text("${t.slot}") }, leadingIcon = { Swatch(t.color, 18) }) }
                             }
@@ -176,7 +181,7 @@ fun HistoryScreen(hub: Hub, settings: Settings) {
         items(list.orEmpty()) { p ->
             Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(p.name.removeSuffix(".gcode"), fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(niceName(p.name), fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     val result = when (p.result) { 1 -> "Finished"; 2, 3 -> "Stopped early"; 4 -> "Printing"; 5 -> "Paused"; else -> "Unknown result" }
                     Text(listOfNotNull(result, p.seconds?.let(::duration), p.begin.takeIf { it > 0 }?.let { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(it * 1000)) }).joinToString(", "),
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)

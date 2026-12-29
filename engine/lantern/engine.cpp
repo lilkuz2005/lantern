@@ -39,7 +39,13 @@ void stop_if_cancelled() { if (g_cancel) throw CanceledException(); }
 // A small shaded picture of the plate, so the printer and Lantern can show a preview.
 ThumbnailData render(const Model& model, unsigned w, unsigned h, const std::vector<std::string>& colors) {
     ThumbnailData t; t.set(w, h); std::fill(t.pixels.begin(), t.pixels.end(), 0);
-    auto shade = [&](int tool) { const auto& c = colors[std::clamp(tool, 1, (int) colors.size()) - 1]; return c.size() >= 7 ? (unsigned) std::strtoul(c.substr(1, 6).c_str(), nullptr, 16) : 0x9AA7B2u; };
+    auto shade = [&](int tool) {
+        const auto& c = colors[std::clamp(tool, 1, (int) colors.size()) - 1]; unsigned rgb = c.size() >= 7 ? (unsigned) std::strtoul(c.substr(1, 6).c_str(), nullptr, 16) : 0x9AA7B2u;
+        // Black has no shading, so very dark filament is drawn as dark gray.
+        const float l = (0.299f * (rgb >> 16 & 255) + 0.587f * (rgb >> 8 & 255) + 0.114f * (rgb & 255)) / 255, t = l < 0.36f ? (0.36f - l) / (1 - l) : 0;
+        unsigned to = 0; for (int s : {16, 8, 0}) to |= (unsigned) ((rgb >> s & 255) * (1 - t) + 255 * t) << s;
+        return to;
+    };
     const Vec3f fwd = Vec3f(0.55f, 0.75f, -0.42f).normalized(), right = fwd.cross(Vec3f::UnitZ()).normalized(), up = right.cross(fwd), sun = Vec3f(-0.35f, -0.6f, 0.75f).normalized();
     indexed_triangle_set its; std::vector<unsigned> paint;
     for (auto* o : model.objects) for (auto* v : o->volumes) for (auto* i : o->instances) {

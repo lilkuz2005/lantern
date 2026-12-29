@@ -4,9 +4,17 @@ An Android app for the **Elegoo Centauri Carbon 2** in LAN Only mode. Watch and 
 
 Lantern is a personal project. It isn't made by or affiliated with Elegoo.
 
-| Preview | Start a print | Built-in help |
+| Live camera and controls | Slice on your phone | Supports and brim |
 |---|---|---|
-| ![Sliced two-color model](docs/preview.png) | ![Choosing slots](docs/start.png) | ![Explaining color changes](docs/help.png) |
+| ![Printer page with the live camera during a print](docs/camera.png) | ![Sliced two-color cube with its layers](docs/preview.png) | ![Sliced hard drive caddy with supports in purple and brim in blue](docs/supports.png) |
+
+| Pick colors by slot or height | Built-in help |
+|---|---|
+| ![Setting a color change at 10 mm](docs/colors.png) | ![Explaining color changes](docs/help.png) |
+
+Printed from Lantern in black and gray, with one color change at 10 mm:
+
+<img src="docs/cube.jpg" alt="Two-color test cube, black below and gray above" width="360">
 
 ## What it does
 

@@ -63,7 +63,7 @@ class PrintMonitorService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun describe(s: PrinterStatus, l: Link) = "${s.fileName.removeSuffix(".gcode").ifBlank { "Print" }}, ${s.progress}%" to
+    private fun describe(s: PrinterStatus, l: Link) = "${niceName(s.fileName).ifBlank { "Print" }}, ${s.progress}%" to
         if (l !is Link.Online) "Reconnecting to the printer" else listOfNotNull(s.stateLabel, timeLeft(s.remainingSec, s.progress)?.let { if (s.remainingSec!! > 0) "$it left" else "almost done" }).joinToString(", ")
 
     private fun current(): Notification {

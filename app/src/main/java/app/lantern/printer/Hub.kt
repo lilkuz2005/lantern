@@ -274,7 +274,8 @@ class Hub(private val app: Application) {
         if (key in thumbs) return
         try {
             val b64 = client.thumbnail(storage, name)
-            thumbs[key] = b64?.let { withContext(Dispatchers.Default) { val b = Base64.decode(it, Base64.DEFAULT); BitmapFactory.decodeByteArray(b, 0, b.size) } }
+            thumbs[key] = b64?.let { withContext(Dispatchers.Default) { val b = Base64.decode(it, Base64.DEFAULT); BitmapFactory.decodeByteArray(b, 0, b.size)?.let { p ->
+                val px = IntArray(p.width * p.height); p.getPixels(px, 0, p.width, 0, 0, p.width, p.height); lighten(px); Bitmap.createBitmap(px, p.width, p.height, Bitmap.Config.ARGB_8888) } } }
         } catch (e: CancellationException) { throw e } catch (e: PrinterReplyException) { thumbs[key] = null } catch (e: Exception) { note("Preview: ${e.message}") }
     }
 

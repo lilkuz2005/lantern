@@ -297,7 +297,7 @@ private fun JobPanel(hub: Hub, settings: Settings, s: PrinterStatus, can: Boolea
     Row(verticalAlignment = Alignment.Bottom) {
         Column(Modifier.weight(1f)) {
             Text(s.stateLabel, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-            if (s.fileName.isNotBlank()) Text(s.fileName, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (s.fileName.isNotBlank()) Text(niceName(s.fileName), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         if (s.jobActive) Text("${s.progress}%", fontSize = 40.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
     }

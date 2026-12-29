@@ -12,8 +12,8 @@ android {
         applicationId = "app.lantern.printer"
         minSdk = 29
         targetSdk = 35
-        versionCode = 6
-        versionName = "0.6.0"
+        versionCode = 7
+        versionName = "0.6.1"
         ndk { abiFilters += "arm64-v8a" }
     }
     // Releases are signed with a private key that isn't in the repository. signing.properties (also private) names it:

@@ -42,4 +42,15 @@ class LogicTest {
         assertTrue(sameMaterial("PLA", "PLA Silk")); assertFalse(sameMaterial("PLA", "PETG"))
         assertEquals("a_b.gcode", safeName("/x/a:b.GCODE")); assertEquals("print.gcode", safeName(".gcode")); assertFalse(safeName("a\r\nX: y.gcode").contains("\n"))
     }
+
+    @Test fun showsShortNames() {
+        assertEquals("FONY case", niceName("ECC2_0.4_FONY case_Elegoo PLA _0.2_1h27m.gcode")); assertEquals("raven", niceName("/local/ECC2_0.4_raven_Elegoo PLA _0.2_8h54m.gcode"))
+        assertEquals("testcube", niceName("ECC2_0.4_testcube_Elegoo PLA _0.2_12m40s.gcode")); assertEquals("a_b_c (2)", niceName("ECC2_0.4_a_b_c_Elegoo PETG_0.28_1d2h (2).gcode"))
+        for (n in listOf("PS2_3.5inch_HDD_Caddy", "print-all", "RndmCC2ChuteV5", "ECC2_0.4_thing", "")) assertEquals(n, niceName("$n.gcode"))
+    }
+    @Test fun lightensOnlyDarkPreviews() {
+        val flat = IntArray(100) { if (it < 50) 0 else 0xFF1A1A1A.toInt() }; lighten(flat); assertEquals(0, flat[0]); assertEquals(90, flat[99] and 255); assertEquals(255, flat[99] ushr 24)
+        val shaded = IntArray(100) { (0xFF shl 24) or ((20 + it / 5) * 0x010101) }; lighten(shaded); assertTrue((shaded[99] and 255) - (shaded[0] and 255) > 40)
+        val grey = IntArray(100) { 0xFF747C7E.toInt() }; lighten(grey); assertEquals(0xFF747C7E.toInt(), grey[5])
+    }
 }

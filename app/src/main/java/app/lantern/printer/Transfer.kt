@@ -96,6 +96,25 @@ fun safeName(raw: String): String {
     return stem.ifBlank { "print" } + ".gcode"
 }
 
+/** The name to show for a print file. ElegooSlicer packs the printer, nozzle, filament, layer height and time around the model's name; those are shown separately. */
+fun niceName(file: String): String {
+    val stem = file.substringAfterLast('/').replace(Regex("(?i)\\.gcode$"), "")
+    val m = Regex("[A-Z][A-Z0-9]*_0\\.\\d+_(.+)_[^_]+_\\d*\\.\\d+_(?:\\d+[dhms])+( ?\\(\\d+\\))?").matchEntire(stem) ?: return stem
+    return m.groupValues[1].trim().ifBlank { return stem } + m.groupValues[2]
+}
+
+/** Lifts a dark preview (ARGB pixels) so black prints can be told apart from the dark background. Lighter ones stay as they are. */
+fun lighten(px: IntArray) {
+    fun lum(c: Int) = (((c shr 16) and 255) * 299 + ((c shr 8) and 255) * 587 + (c and 255) * 114) / 1000
+    val seen = px.filter { (it ushr 24) > 128 }.map(::lum).sorted(); if (seen.isEmpty() || seen[seen.size / 2] >= 80) return
+    val lo = seen[seen.size / 50]; val hi = seen[seen.size - 1 - seen.size / 50]
+    val gain = (110f / maxOf(hi - lo, 1)).coerceIn(.6f, 3f)
+    for (i in px.indices) { val c = px[i]; if (c ushr 24 == 0) continue
+        val l = lum(c); val add = (90 + (l - lo) * gain).toInt() - l
+        fun ch(s: Int) = (((c shr s) and 255) + add).coerceIn(0, 255) shl s
+        px[i] = (c and (255 shl 24)) or ch(16) or ch(8) or ch(0) }
+}
+
 /** Best Canvas slot for each color in the file: same material first, then the nearest color. */
 fun matchSlots(colors: List<FileColor>, trays: List<Tray>): Map<Int, Tray> {
     val loaded = trays.filter { it.loaded }
@@ -116,7 +135,7 @@ fun colorDistance(a: String, b: String): Double {
 fun printEvent(prev: PrinterStatus?, now: PrinterStatus): Pair<String, String>? {
     if (prev == null) return null
     val newErrors = now.errorCodes - prev.errorCodes.toSet()
-    val file = prev.fileName.ifBlank { now.fileName }.removeSuffix(".gcode").ifBlank { "Your print" }
+    val file = niceName(prev.fileName.ifBlank { now.fileName }).ifBlank { "Your print" }
     return when {
         newErrors.isNotEmpty() -> "The printer needs attention" to "It reports code ${newErrors.joinToString()}. Check its screen."
         now.phase == Phase.Paused && prev.phase == Phase.Active -> "Print paused" to "$file is at ${now.progress}%."
