@@ -1,5 +1,15 @@
 # Change log
 
+## 0.7.1 (December 29, 2026)
+
+**New**
+- 248 more filament presets from ElegooSlicer's shared library, including Generic PETG, TPU and ASA, and brands such as Bambu, Polymaker, Overture, SUNLU and eSUN. They're made for any printer, so check the temperatures against your spool.
+- The filament list is grouped by brand and has a search box.
+- Elegoo's quality presets for 0.2, 0.6 and 0.8 mm nozzles. These haven't been tried on a real printer yet.
+
+**Fixed**
+- Prints with 3 or 4 colors and thin layers left too little room for the color-change tower, so slicing could stop with an error.
+
 ## 0.7.0 (December 29, 2026)
 
 **New**

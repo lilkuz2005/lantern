@@ -12,8 +12,8 @@ android {
         applicationId = "app.lantern.printer"
         minSdk = 29
         targetSdk = 35
-        versionCode = 8
-        versionName = (findProperty("asVersion") as String?) ?: ("0.7.0" + if (hasProperty("watchDir")) "-test" else "") // test builds count as older than the release
+        versionCode = 9
+        versionName = (findProperty("asVersion") as String?) ?: ("0.7.1" + if (hasProperty("watchDir")) "-test" else "") // test builds count as older than the release
         ndk { abiFilters += "arm64-v8a" }
     }
     // Releases are signed with a private key that isn't in the repository. signing.properties (also private) names it:

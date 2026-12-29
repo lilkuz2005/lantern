@@ -113,7 +113,9 @@ class CatalogTest {
         assertEquals(2, sliceJson(File("/r"), File("/d"), File("/o"), File("/t"), up).getJSONArray("changes").getJSONObject(0).getInt("tool"))
         assertEquals(listOf("PLA", "PETG"), plate(cube(1, black), cube(2, Ink("Elegoo PETG @ECC2", "#ffffff"))).mixed)
     }
-    @Test fun towerRoomCoversTheEnginesTowers() { for ((n, h, d) in listOf(Triple(2, 20f, 17.2f), Triple(4, 10f, 32.8f), Triple(2, 50f, 33.2f), Triple(4, 50f, 33.2f), Triple(4, 100f, 60f), Triple(2, 200f, 113.6f))) assertTrue("$n $h", towerRoom(n, h).d >= d && towerRoom(n, h).w >= 44.8f) }
+    @Test fun towerRoomCoversTheEnginesTowers() { for ((n, h, d) in listOf(Triple(2, 20f, 17.2f), Triple(4, 10f, 32.8f), Triple(2, 50f, 33.2f), Triple(4, 50f, 33.2f), Triple(4, 100f, 60f), Triple(2, 200f, 113.6f))) assertTrue("$n $h", towerRoom(n, h).d >= d && towerRoom(n, h).w >= 44.8f)
+        for ((n, l, d) in listOf(Triple(2, .08f, 29f), Triple(3, .08f, 44.7f), Triple(4, .08f, 61.6f), Triple(2, .1f, 25.1f), Triple(2, .12f, 22.4f), Triple(2, .14f, 20.3f), Triple(2, .16f, 18f), Triple(2, .2f, 15.6f))) assertTrue("$n $l", towerRoom(n, 4f, l).d >= d && towerRoom(n, 4f, l).w >= 46.2f)
+        assertEquals(0.08f, SliceOptions("0.08mm Optimal @Elegoo CC2 0.2 nozzle", "", "").layer); assertEquals(0.3f, SliceOptions("0.08mm Optimal", "", "", mapOf("layer_height" to "0.3")).layer) }
     @Test fun givesPartsDifferentSlots() {
         val slots = listOf(grey, black, Ink("Elegoo PLA @ECC2", "#FF0000"))
         assertEquals(listOf(black, grey), partInks(listOf("", ""), black, slots)); assertEquals(listOf(slots[2], black), partInks(listOf("#EE1111", "#111111FF"), black, slots))

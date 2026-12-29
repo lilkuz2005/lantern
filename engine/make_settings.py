@@ -43,6 +43,6 @@ for p in pages:
     p['groups'] = [g for g in p['groups'] if g['keys']]
 pages = [p for p in pages if p['groups']]
 def values(kind):
-    return {n: {k: x for k, x in v.items() if k in kept and x != kept[k].get('default')} for n, v in d[kind].items() if '@' in n and not n.endswith('@base')}
+    return {n: {k: x for k, x in v.items() if k in kept and x != kept[k].get('default')} for n, v in d[kind].items() if not n.startswith('Default') and not n.endswith('@base')}
 json.dump({'pages': pages, 'defs': kept, 'process': values('process'), 'filament': values('filament')}, open(dst, 'w'), separators=(',', ':'), ensure_ascii=False)
 print(len(kept), 'settings on', [(p['name'], sum(len(g['keys']) for g in p['groups'])) for p in pages])

@@ -168,3 +168,16 @@ index d321072..6a2a091 100644
  
  #ifdef _WIN32
      #include <charconv>
+diff --git a/libslic3r/PresetBundle.hpp b/libslic3r/PresetBundle.hpp
+--- a/libslic3r/PresetBundle.hpp
++++ b/libslic3r/PresetBundle.hpp
+@@ -502,7 +502,9 @@
+     //BBS: add json related logic
+     std::pair<PresetsConfigSubstitutions, std::string> load_system_presets_from_json(ForwardCompatibilitySubstitutionRule compatibility_rule);
+     // Merge one vendor's presets with the other vendor's presets, report duplicates.
++public: // Lantern joins the filament library with Elegoo's presets itself
+     std::vector<std::string>    merge_presets(PresetBundle &&other);
++private:
+     // Update the multicolor information for filaments.
+     void update_filament_multi_color();
+     // Update renamed_from and alias maps of system profiles.

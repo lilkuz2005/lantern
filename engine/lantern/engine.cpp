@@ -11,6 +11,7 @@
 #include "libslic3r/GCode/ThumbnailData.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
+#include <boost/nowide/fstream.hpp>
 #include "libslic3r/Orient.hpp"
 #include "libslic3r/FlushVolCalc.hpp"
 #include "libslic3r/CustomGCode.hpp"
@@ -86,6 +87,20 @@ ThumbnailData render(const Model& model, unsigned w, unsigned h, const std::vect
 void need(bool ok, const std::string& what) { if (!ok) throw Problem(what); }
 }
 
+/** Whether a filament is one of Elegoo's own presets for this printer. Everything else comes from the library shared by all printers. */
+static bool is_own(const std::string& resources, const std::string& name) {
+    static std::string from; static std::set<std::string> own;
+    if (from != resources) { own.clear(); json j; boost::nowide::ifstream(resources + "/profiles/Elegoo.json") >> j; for (const auto& f : j.at("filament_list")) own.insert(f.at("name").get<std::string>()); from = resources; }
+    return own.count(name) > 0;
+}
+/** Elegoo's presets, joined with the shared library the way the desktop app does it. The library takes a moment to read, so only when it's needed. */
+static void load_presets(PresetBundle& presets, const std::string& resources, bool library) {
+    const auto read = [&](PresetBundle& to, const char* vendor) { to.load_vendor_configs_from_json(resources + "/profiles", vendor, PresetBundle::LoadSystem, ForwardCompatibilitySubstitutionRule::EnableSilent); };
+    if (!library) { read(presets, "Elegoo"); return; }
+    PresetBundle own; read(presets, PresetBundle::ORCA_FILAMENT_LIBRARY); read(own, "Elegoo");
+    need(presets.merge_presets(std::move(own)).empty(), "Two presets have the same name.");
+}
+
 /* Job: resources, model, output, temp (folders and files); process, filament (preset names); color "#RRGGBB";
    overrides {engine option: text}; items [{model, matrix (9 numbers), offsets [[x, y], ...] for its copies, from the plate's middle}].
    More than one color: filaments [{preset, color}] replaces filament and color; an item has tool (1 = first filament), or parts [{model, tool}]
@@ -101,14 +116,16 @@ std::string lantern_slice(const std::string& text, std::function<void(int, const
         const json job = json::parse(text);
         progress(0, "Loading settings");
         set_resources_dir(job.at("resources")); set_data_dir(job.at("temp")); set_temporary_dir(job.at("temp"));
-        PresetBundle presets;
-        presets.load_vendor_configs_from_json(job.at("resources").get<std::string>() + "/profiles", "Elegoo", PresetBundle::LoadSystem, ForwardCompatibilitySubstitutionRule::EnableSilent);
-        const std::string process = job.at("process"), printer = "Elegoo Centauri Carbon 2 0.4 nozzle";
+        const json filaments = job.contains("filaments") ? job["filaments"] : json::array({{{"preset", job.at("filament")}, {"color", job.value("color", "#9AA7B2")}}});
+        PresetBundle presets; load_presets(presets, job.at("resources"), std::any_of(filaments.begin(), filaments.end(), [&](const json& f) { return !is_own(job.at("resources"), f.at("preset")); }));
+        const std::string process = job.at("process");
+        // Each quality preset belongs to one nozzle size, so it also says which printer profile to use.
+        std::string printer; if (const auto* p = presets.prints.find_preset(process)) if (const auto* o = p->config.option<ConfigOptionStrings>("compatible_printers")) for (const auto& n : o->values) if (n.rfind("Elegoo Centauri Carbon 2 ", 0) == 0) { printer = n; break; }
+        need(!printer.empty(), "Unknown quality preset: " + process);
         for (auto* list : std::initializer_list<PresetCollection*>{&presets.printers, &presets.prints, &presets.filaments}) for (size_t i = 0; i < list->size(); ++i) list->preset(i).is_visible = true;
         auto pick = [](PresetCollection& list, const std::string& name) { list.select_preset_by_name(name, true); return list.get_selected_preset_name() == name; };
         need(pick(presets.printers, printer), "The printer profile is missing.");
         need(pick(presets.prints, process), "Unknown quality preset: " + process);
-        const json filaments = job.contains("filaments") ? job["filaments"] : json::array({{{"preset", job.at("filament")}, {"color", job.value("color", "#9AA7B2")}}});
         const size_t tools = filaments.size(); need(tools >= 1 && tools <= 4, "A print can use up to 4 colors.");
         std::vector<std::string> names, colors;
         for (const auto& f : filaments) { names.push_back(f.at("preset")); colors.push_back(f.value("color", "#9AA7B2")); }
@@ -442,7 +459,7 @@ std::string lantern_inspect(const std::string& text) {
 std::string lantern_describe(const std::string& text) {
     const json job = json::parse(text); json out;
     set_resources_dir(job.at("resources")); set_data_dir(job.at("temp")); set_temporary_dir(job.at("temp")); boost::log::core::get()->set_logging_enabled(false);
-    PresetBundle presets; presets.load_vendor_configs_from_json(job.at("resources").get<std::string>() + "/profiles", "Elegoo", PresetBundle::LoadSystem, ForwardCompatibilitySubstitutionRule::EnableSilent);
+    PresetBundle presets; load_presets(presets, job.at("resources"), true);
     for (const auto& k : job.at("keys")) {
         const auto* d = print_config_def.get(k.get<std::string>()); if (!d) { fprintf(stderr, "no such setting %s\n", k.get<std::string>().c_str()); continue; }
         json j = {{"label", d->full_label.empty() ? d->label : d->full_label}, {"tip", d->tooltip}, {"unit", d->sidetext}, {"type", (int) d->type}, {"mode", (int) d->mode}};

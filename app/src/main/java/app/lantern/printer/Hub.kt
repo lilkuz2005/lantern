@@ -59,7 +59,7 @@ data class SliceState(
     val used get() = if (solo != null) changes else emptyList()
     /** Every color the print needs, in the order the engine numbers them. */
     val inks by lazy { (items.flatMap { it.inks } + used.map { it.ink }).distinct() }
-    private val room get() = if (inks.size > 1) towerRoom(inks.size, items.maxOf { it.size[2] }) else null
+    private val room get() = if (inks.size > 1) towerRoom(inks.size, items.maxOf { it.size[2] }, options.layer) else null
     /** Middle of the color-change tower, from the plate's middle, and its size. */
     val tower get() = room?.let { arranged.at.last() }
     val towerBox get() = room?.let { r -> tower!!.let { floatArrayOf(it[0], it[1], r.w, r.d) } }
@@ -124,9 +124,10 @@ class Hub(private val app: Application) {
     fun saveProfile(name: String) { val o = _slice.value?.options ?: return; keep((_profiles.value.filter { it.name != name } + Profile(name, o.quality, o.filament, o.set)).sortedBy { it.name.lowercase() }); say("Saved") }
     fun deleteProfile(p: Profile) = keep(_profiles.value - p)
     fun useProfile(p: Profile) {
-        val ok = presets.qualities.any { it.preset == p.quality } && presets.filaments.contains(p.filament)
+        val ok = presets.qualities.any { it.preset == p.quality } && presets.filaments.any { it.preset == p.filament }
         if (!ok) { say("That was saved for a preset Lantern no longer has."); return }
         options { it.copy(quality = p.quality, filament = p.filament, set = p.set.filterKeys(catalog.all::containsKey)) }
+        _slice.update { it?.fitted() }
     }
     private var sliceJob: Job? = null
     private var measureJob: Job? = null
@@ -332,8 +333,8 @@ class Hub(private val app: Application) {
         if (now == null) {
             val tray = client.trays.value.let { l -> l.find { it.loaded && it.active } ?: l.firstOrNull { it.loaded } }
             val s = settings.value
-            val q = presets.qualities.find { it.preset == s.quality } ?: presets.qualities.first { it.name == "Standard" }
-            val filament = tray?.let(presets::forTray) ?: presets.filaments.find { it == s.filament } ?: presets.filaments.first { it == "Elegoo PLA @ECC2" }
+            val q = presets.qualities.find { it.preset == s.quality } ?: presets.qualities("0.4").first { it.name == "Standard" }
+            val filament = tray?.let { presets.forTray(it, nozzleOf(q.preset)) } ?: presets.fit(s.filament, nozzleOf(q.preset))
             _slice.value = SliceState(title, Step.Preparing, SliceOptions(q.preset, filament, hex(tray?.color)), text = "Reading the model")
         } else { editSlice(); _slice.update { it?.copy(busy = "Reading $title", adding = true, laying = false) } }
         val before = sliceJob; before?.cancel()
@@ -434,14 +435,27 @@ class Hub(private val app: Application) {
     /** The first color's filament is the one whose temperatures and such can be changed, so settings follow it. */
     private fun SliceState.settle(): SliceState = inks.firstOrNull()?.let { k -> if (k.filament == options.filament && k.color == options.color) this else copy(options = switchFilament(options, k.filament).copy(color = k.color)) } ?: this
     private fun SliceState.swap(old: Ink, new: Ink) = if (old == new) this else copy(items = items.map { i -> i.copy(inks = i.inks.map { if (it == old) new else it }) }, changes = changes.map { if (it.ink == old) it.copy(ink = new) else it })
-    fun ink(t: Tray) = Ink(presets.forTray(t) ?: _slice.value?.options?.filament ?: "Elegoo PLA @ECC2", hex(t.color))
+    private val nozzle get() = nozzleOf(_slice.value?.options?.quality ?: settings.value.quality)
+    fun ink(t: Tray) = Ink(presets.forTray(t, nozzle) ?: _slice.value?.options?.filament ?: Presets.PLA, hex(t.color))
+    /** Swaps any filament that isn't offered for the chosen nozzle for the closest one that is. */
+    private fun SliceState.fitted(): SliceState {
+        val z = nozzleOf(options.quality); fun fit(k: Ink) = k.copy(filament = presets.fit(k.filament, z))
+        return copy(items = items.map { i -> i.copy(inks = i.inks.map(::fit)) }, changes = changes.map { it.copy(ink = fit(it.ink)) }).settle()
+    }
+    /** Another nozzle size has its own qualities. Layer heights and line widths typed for the old one would be wrong for it. */
+    fun nozzle(size: String) {
+        val old = _slice.value?.options ?: return; if (nozzleOf(old.quality) == size) return
+        val same = presets.qualities.find { it.preset == old.quality }?.name; val l = presets.qualities(size); val q = l.find { it.name == same } ?: l.first { it.name == "Standard" }
+        options { o -> o.copy(quality = q.preset, set = o.set.filterKeys { !it.endsWith("_width") && !it.endsWith("layer_height") }) }
+        _slice.update { it?.fitted() }; _slice.value?.options?.let { o -> update { it.copy(filament = o.filament) } }
+    }
     /** Colors one part of the picked model, or every model when [everything] is set. */
     fun paint(ink: Ink, part: Int = 0, everything: Boolean = false) {
         _slice.update { s -> s ?: return@update null
             s.copy(error = null, items = s.items.map { i -> if (everything) i.copy(inks = List(i.inks.size) { ink }) else if (i.id == s.item?.id) i.copy(inks = i.inks.mapIndexed { n, k -> if (n == part) ink else k }) else i }).settle() }
         _slice.value?.options?.let { o -> update { it.copy(filament = o.filament) } }
     }
-    fun useTray(t: Tray, part: Int = 0) { paint(ink(t), part); if (presets.forTray(t) == null) say("Choose the filament type for slot ${t.slot}.") }
+    fun useTray(t: Tray, part: Int = 0) { paint(ink(t), part); if (presets.forTray(t, nozzle) == null) say("Choose the filament type for slot ${t.slot}.") }
     fun addChange(z: Float, ink: Ink) { _slice.update { s -> s?.copy(changes = (s.changes.filter { kotlin.math.abs(it.z - z) > 0.01f } + Change(z, ink)).sortedBy { it.z }, error = null) } }
     fun removeChange(c: Change) { _slice.update { it?.copy(changes = it.changes - c, error = null) } }
     /** Slices again after a color change was added or removed from the preview. */

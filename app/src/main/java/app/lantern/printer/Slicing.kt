@@ -115,7 +115,7 @@ suspend fun runEngine(ctx: Context, job: JSONObject, kind: String, onProgress: (
 
 data class Quality(val preset: String, val name: String, val detail: String)
 /** One color to print with: which filament preset and what it looks like. */
-data class Ink(val filament: String, val color: String) { val material get() = Regex("PLA|PETG|TPU|ABS|ASA|PCTG|PC|PA|PVA|PET").find(filament)?.value ?: "" }
+data class Ink(val filament: String, val color: String) { val material get() = Presets.types[filament] ?: Regex("PLA|PETG|TPU|ABS|ASA|PCTG|PC|PA|PVA|PET").find(filament)?.value ?: "" }
 /** From [z] mm up, everything prints in [ink]. */
 data class Change(val z: Float, val ink: Ink)
 /** Colors for the parts of a two-color file: the slot closest to what the file asks for, else the next slot nobody uses yet. */
@@ -130,7 +130,10 @@ fun partInks(asked: List<String>, first: Ink, slots: List<Ink>): List<Ink> {
 }
 
 /** [set] holds only what differs from Elegoo's presets, by the engine's own setting names. */
-data class SliceOptions(val quality: String, val filament: String, val color: String, val set: Map<String, String> = emptyMap())
+data class SliceOptions(val quality: String, val filament: String, val color: String, val set: Map<String, String> = emptyMap()) {
+    /** Layer height in mm: what was typed, or the number the quality preset starts with. */
+    val layer get() = (set["layer_height"] ?: quality.substringBefore("mm")).toFloatOrNull() ?: 0.2f
+}
 /** Choices saved under a name to use again. */
 data class Profile(val name: String, val quality: String, val filament: String, val set: Map<String, String>)
 
@@ -186,26 +189,55 @@ class Catalog(json: String) {
 fun profileJson(l: List<Profile>) = JSONArray(l.map { JSONObject().put("name", it.name).put("quality", it.quality).put("filament", it.filament).put("set", JSONObject(it.set)) }).toString()
 fun profiles(s: String?): List<Profile> = runCatching { val a = JSONArray(s ?: "[]"); (0 until a.length()).map { a.getJSONObject(it) }.map { o -> val m = o.getJSONObject("set"); Profile(o.getString("name"), o.getString("quality"), o.getString("filament"), m.keys().asSequence().associateWith { m.getString(it) }) } }.getOrDefault(emptyList())
 
-/** Elegoo's own presets, read from the bundled index so the names always match the engine's. */
-class Presets(ctx: Context) {
+/** A filament preset: what it's made of, and which nozzle sizes it's offered for. */
+class Filament(val preset: String, val type: String, val nozzles: List<String>) {
+    val name = preset.substringBefore(" @")
+    /** Polymaker sells under several names; everyone else puts the brand first. */
+    val brand = name.substringBefore(' ').let { if (it in listOf("PolyLite", "PolyTerra", "Panchroma", "Fiberon")) "Polymaker" else if (it == "Eolas") "Eolas Prints" else it }
+}
+/** What counts as the same plastic when colors are mixed: PLA-CF and PLA do, PLA and PETG don't. */
+fun material(type: String) = Regex("PLA|PETG|PCTG|TPU|TPE|ABS|ASA|PPA|PVA|PHA|PC|PA|PET|PP|PE").find(type)?.value ?: type
+/** The nozzle size a quality preset was made for: "0.30mm Standard @Elegoo CC2 0.6 nozzle" is for 0.6. */
+fun nozzleOf(quality: String) = Regex("""(\d\.\d) nozzle$""").find(quality)?.groupValues?.get(1) ?: "0.4"
+
+/** Elegoo's own presets and the filament library ElegooSlicer shares between printers, read from the bundled lists so the names always match the engine's. */
+class Presets(index: String, library: String) {
+    constructor(ctx: Context) : this(ctx.assets.open("engine/profiles/Elegoo.json").bufferedReader().use { it.readText() }, ctx.assets.open("engine/filaments.json").bufferedReader().use { it.readText() })
     val qualities: List<Quality>
-    val filaments: List<String>
+    val filaments: List<Filament>
     init {
-        val j = JSONObject(ctx.assets.open("engine/profiles/Elegoo.json").bufferedReader().readText())
-        fun names(k: String) = j.getJSONArray(k).let { a -> (0 until a.length()).map { a.getJSONObject(it).getString("name") } }.filter { '@' in it && !it.endsWith("@base") }
-        qualities = names("process_list").sorted().map { n ->
+        val names = JSONObject(index).getJSONArray("process_list").let { a -> (0 until a.length()).map { a.getJSONObject(it).getString("name") } }.filter { it.endsWith(" nozzle") }
+        qualities = names.sorted().map { n ->
             val short = n.substringBefore(" @"); val mm = short.substringBefore(' ')
-            Quality(n, when (short.substringAfter(' ')) { "Fine" -> "Fine"; "Optimal" -> "Detailed"; "Standard" -> "Standard"; "Strength" -> "Strong"; "Draft" -> "Fast"; else -> "Fastest" }, mm.replace("mm", " mm"))
+            Quality(n, when (short.substringAfter(' ')) { "Extra Fine" -> "Finest"; "Fine" -> "Fine"; "Optimal" -> "Detailed"; "Standard" -> "Standard"; "Strength" -> "Strong"; "Draft" -> "Fast"; else -> "Fastest" }, mm.replace("mm", " mm"))
         }
-        filaments = names("filament_list").sortedWith(compareBy({ !it.startsWith("Elegoo") }, { it }))
+        val a = JSONArray(library)
+        filaments = (0 until a.length()).map { a.getJSONObject(it) }.map { o -> Filament(o.getString("name"), o.getString("type"), o.getJSONArray("nozzles").let { z -> (0 until z.length()).map(z::getString) }) }
+            .sortedWith(compareBy({ when (it.brand) { "Elegoo" -> 0; "Generic" -> 1; else -> 2 } }, { it.brand.lowercase() }, { it.name.lowercase() }))
+        types = filaments.associate { it.preset to material(it.type) }
+    }
+    val nozzles = qualities.map { nozzleOf(it.preset) }.distinct().sorted()
+    fun qualities(nozzle: String) = qualities.filter { nozzleOf(it.preset) == nozzle }
+    fun filaments(nozzle: String) = filaments.filter { nozzle in it.nozzles }
+    /** The same filament for another nozzle size, or plain PLA when there's nothing like it. */
+    fun fit(preset: String, nozzle: String): String {
+        val l = filaments(nozzle); val name = preset.substringBefore(" @")
+        return (l.find { it.preset == preset } ?: l.find { it.name == name } ?: l.first { it.preset == PLA }).preset
     }
     /** The preset for what a Canvas slot reports, or null when nothing really fits. */
-    fun forTray(t: Tray): String? {
+    fun forTray(t: Tray, nozzle: String): String? {
         fun clean(s: String) = s.lowercase().replace("elegoo", "").trim()
-        val by = filaments.associateBy { clean(it.substringBefore(" @")) }
-        return by[clean(t.name)] ?: by[clean(t.type)] ?: filaments.firstOrNull { clean(it).startsWith("generic " + clean(t.type) + " ") }?.takeIf { t.type.isNotBlank() }
+        val l = filaments(nozzle); val name = clean(t.name); val type = clean(t.type)
+        return (l.find { name.isNotEmpty() && clean(it.name) == name } ?: l.find { type.isNotEmpty() && clean(it.name) == type } ?: l.find { type.isNotEmpty() && it.name.lowercase() == "generic $type" })?.preset
+    }
+    companion object {
+        const val PLA = "Elegoo PLA @ECC2"
+        /** Filled in once the list is read; names say it too, for anything not on the list. */
+        @Volatile var types: Map<String, String> = emptyMap()
     }
 }
+/** Every word typed has to be somewhere in the name, brand or type. */
+fun List<Filament>.search(text: String): List<Filament> { val w = text.lowercase().split(' ').filter { it.isNotEmpty() }; return filter { f -> val all = "${f.brand} ${f.name} ${f.type}".lowercase(); w.all { it in all } } }
 
 fun sliceJson(res: File, dir: File, out: File, temp: File, s: SliceState): JSONObject = JSONObject()
     .put("resources", res.path).put("output", out.path).put("temp", temp.path)

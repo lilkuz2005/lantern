@@ -167,8 +167,9 @@ class Foot(val w: Float, val d: Float, val pad: Float)
 /** Middles in the order given, from the plate's middle, and whether everything is on the plate. */
 class Arranged(val at: List<FloatArray>, val fits: Boolean)
 
-/** Room for the tower the printer cleans the nozzle on between colors. Taller prints get a deeper one so it can't tip; measured from the engine's own towers. */
-fun towerRoom(colors: Int, height: Float) = Foot(48f, maxOf(20f + 9 * (colors - 2), 9f + 0.55f * height), 5f)
+/** Room for the tower the printer cleans the nozzle on between colors. Taller prints get a deeper one so it can't tip, and thinner layers need more room
+    to hold the same plastic. Measured from the engine's own towers. */
+fun towerRoom(colors: Int, height: Float, layer: Float = 0.2f) = Foot(48f, maxOf(12.5f + 1.4f * (colors - 1) / layer.coerceIn(0.05f, 0.6f), 9f + 0.55f * height), 5f)
 
 /** Lines everything up in rows, deepest first, in whichever row width gives the most compact block, and centers it. */
 fun arrange(feet: List<Foot>): Arranged {

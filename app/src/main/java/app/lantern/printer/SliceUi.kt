@@ -5,6 +5,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -211,9 +214,13 @@ private fun Choices(hub: Hub, s: SliceState, onAll: () -> Unit) {
             else Text(if (s.changes.isEmpty()) "Changing color at a height works when everything on the plate starts in one color." else "Your color changes at a height are off, because the models use different colors.", color = muted, style = MaterialTheme.typography.bodyMedium)
             if (s.inks.size > 1) Text("The crossed box on the plate is room for a small tower, where the printer cleans the nozzle after each color.", color = muted, style = MaterialTheme.typography.bodyMedium)
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            val nozzle = nozzleOf(o.quality)
+            Text("Nozzle on your printer", fontWeight = FontWeight.Medium)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { hub.presets.nozzles.forEach { z -> FilterChip(z == nozzle, { hub.nozzle(z) }, { Text("$z mm") }) } }
+            if (nozzle != "0.4") Notice("Only use this if you've put a $nozzle mm nozzle on your printer. It normally comes with 0.4 mm. These are Elegoo's settings, but Lantern hasn't tried them on a real printer yet.")
             Row(verticalAlignment = Alignment.CenterVertically) { Text("Quality", fontWeight = FontWeight.Medium); WhatIs(hub, "layer_height") }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                hub.presets.qualities.forEach { q -> FilterChip(o.quality == q.preset, { hub.options { it.copy(quality = q.preset) } }, { Text("${q.name} ${q.detail}") }) }
+                hub.presets.qualities(nozzle).forEach { q -> FilterChip(o.quality == q.preset, { hub.options { it.copy(quality = q.preset) } }, { Text("${q.name} ${q.detail}") }) }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             ToggleRow("Supports", if (s.items.size == 1) { if (item.hangs) "Recommended. Parts of this shape hang in the air." else "This shape doesn't seem to need them." }
@@ -245,11 +252,37 @@ private fun Choices(hub: Hub, s: SliceState, onAll: () -> Unit) {
     if (changing) ChangeDialog(hub, s, null) { changing = false }
     if (sizing) SizeDialog(item, hub) { sizing = false }
     if (saved) SavedDialog(hub, o) { saved = false }
-    if (choosing) AlertDialog({ choosing = false }, title = { Text("Filament") }, text = {
-        Column(Modifier.verticalScroll(rememberScrollState())) {
-            hub.presets.filaments.forEach { f -> Row(Modifier.fillMaxWidth().clickable { hub.filament(f); choosing = false }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) { RadioButton(f == o.filament, null); Spacer(Modifier.width(12.dp)); Text(f.substringBefore(" @")) } }
+    if (choosing) FilamentDialog(hub.presets.filaments(nozzleOf(o.quality)), o.filament, { choosing = false }) { hub.filament(it); choosing = false }
+}
+
+/** Elegoo's and the generic ones are open; the other brands open with a tap, or by searching. */
+@Composable
+private fun FilamentDialog(all: List<Filament>, now: String, onClose: () -> Unit, onPick: (String) -> Unit) {
+    var text by remember { mutableStateOf("") }; val brands = remember(all) { all.groupBy { it.brand } }
+    var open by remember { mutableStateOf(setOf("Elegoo", "Generic") + listOfNotNull(all.find { it.preset == now }?.brand)) }
+    val found = remember(all, text) { all.search(text).groupBy { it.brand } }
+    val rows = remember(found, open, text) { found.flatMap { (b, l) -> listOf<Any>(b) + if (text.isNotBlank() || b in open) l else emptyList() } }
+    val list = rememberLazyListState(remember { rows.indexOfFirst { it is Filament && it.preset == now }.let { if (it > 4) it - 2 else 0 } })
+    LaunchedEffect(text) { if (text.isNotBlank()) list.scrollToItem(0) }
+    AlertDialog(onClose, title = { Text("Filament") }, text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(text, { text = it.take(40) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Search ${all.size} filaments") })
+            if (all.find { it.preset == now }?.let { it.brand != "Elegoo" } == true || rows.any { it is Filament && it.brand != "Elegoo" && it.brand != "Generic" })
+                Text("Other brands' presets are made for any printer. Check the temperatures against your spool.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            if (rows.isEmpty()) Text("Nothing by that name. Try just the type, such as PETG.")
+            LazyColumn(Modifier.weight(1f, fill = false), list) {
+                items(rows, { if (it is Filament) it.preset else "brand $it" }) { x ->
+                    if (x is Filament) Row(Modifier.fillMaxWidth().clickable { onPick(x.preset) }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) { RadioButton(x.preset == now, null); Spacer(Modifier.width(12.dp)); Text(x.name) }
+                    else { val b = x as String; val shown = text.isNotBlank() || b in open
+                        Row(Modifier.fillMaxWidth().clickable(enabled = text.isBlank(), onClickLabel = if (shown) "Close" else "Open") { open = if (b in open) open - b else open + b }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(b, Modifier.weight(1f), fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+                            Text(if (shown) "" else "${brands.getValue(b).size}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
         }
-    }, confirmButton = { TextButton({ choosing = false }) { Text("Cancel") } })
+    }, confirmButton = { TextButton(onClose) { Text("Cancel") } })
 }
 
 @Composable
