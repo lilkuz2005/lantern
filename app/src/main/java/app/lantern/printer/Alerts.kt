@@ -4,6 +4,7 @@ import android.app.*
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
 import android.os.IBinder
 import android.os.PowerManager
 import kotlinx.coroutines.*
@@ -19,9 +20,26 @@ object Alerts {
     }
     fun open(ctx: Context): PendingIntent = PendingIntent.getActivity(ctx, 0, Intent(ctx, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
 
-    fun post(ctx: Context, title: String, text: String) {
+    private fun toService(ctx: Context, action: String) = PendingIntent.getService(ctx, action.hashCode(), Intent(ctx, PrintMonitorService::class.java).setAction(action), PendingIntent.FLAG_IMMUTABLE)
+    /** The watcher thinks the print failed. Shows what it saw, with buttons that work without opening the app. */
+    fun failure(ctx: Context, picture: Bitmap, paused: Boolean, failed: Boolean, canPause: Boolean) {
+        val text = if (paused) "Lantern paused it. Take a look." else if (failed) "Lantern couldn't pause it. Take a look now." else "The camera shows what looks like loose plastic. Take a look."
+        channels(ctx).notify(3, Notification.Builder(ctx, EVENTS).setSmallIcon(R.drawable.ic_stat).setContentTitle("This print may have failed").setContentText(text).setContentIntent(open(ctx)).setAutoCancel(true)
+            .picture(picture, text)
+            .apply { if (!paused && canPause) addAction(Notification.Action.Builder(null, "Pause print", toService(ctx, PAUSE)).build()) }
+            .addAction(Notification.Action.Builder(null, if (paused) "Not a problem, resume" else "Not a problem", toService(ctx, FINE)).build()).build())
+    }
+    fun clearFailure(ctx: Context) = (ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(3)
+    const val PAUSE = "app.lantern.printer.PAUSE"; const val FINE = "app.lantern.printer.FINE"
+
+    private fun Notification.Builder.picture(b: Bitmap, text: String): Notification.Builder {
+        val small = Bitmap.createScaledBitmap(b, 640, 640 * b.height / b.width, true)
+        return setLargeIcon(small).setStyle(Notification.BigPictureStyle().bigPicture(small).bigLargeIcon(null as Bitmap?).setSummaryText(text))
+    }
+    /** The same alert can be posted again with a [picture] once the camera answers; it won't make a second sound. */
+    fun post(ctx: Context, title: String, text: String, picture: Bitmap? = null) {
         channels(ctx).notify(2, Notification.Builder(ctx, EVENTS).setSmallIcon(R.drawable.ic_stat).setContentTitle(title).setContentText(text)
-            .setContentIntent(open(ctx)).setAutoCancel(true).build())
+            .setContentIntent(open(ctx)).setAutoCancel(true).apply { if (picture != null) picture(picture, text).setOnlyAlertOnce(true) }.build())
     }
 }
 
@@ -35,6 +53,9 @@ class PrintMonitorService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) { Alerts.PAUSE -> hub.watch.pause(); Alerts.FINE -> hub.watch.dismiss() }
+        // A button on an old alert, after the print ended: nothing left to watch.
+        if (intent?.action != null && !running) { stopSelf(); return START_NOT_STICKY }
         Alerts.channels(this)
         startForeground(1, current(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
         if (running) return START_NOT_STICKY
@@ -52,6 +73,7 @@ class PrintMonitorService : Service() {
                 if (key != shown) { shown = key; (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(1, current()) }
             }
         }
+        scope.launch { hub.watch.run() }
         scope.launch {
             var offline = 0
             while (isActive) {

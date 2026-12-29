@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -217,6 +218,32 @@ fun Notice(text: String, action: Pair<String, () -> Unit>? = null) {
 }
 
 @Composable
+private fun UpdateCard(hub: Hub, settings: Settings) {
+    val u by hub.updates.state.collectAsStateWithLifecycle(); val r = u.notice ?: return
+    if (!settings.updates) return
+    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.secondaryContainer, contentColor = MaterialTheme.colorScheme.onSecondaryContainer) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Lantern ${r.version} is out", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            if (r.notes.isNotEmpty()) Text(r.notes, style = MaterialTheme.typography.bodyMedium, maxLines = 6, overflow = TextOverflow.Ellipsis)
+            UpdateButtons(hub, r) { TextButton({ hub.updates.skip() }) { Text("Skip this one") } }
+        }
+    }
+}
+
+/** Android itself asks before anything is installed, and installing over the old version keeps the settings. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun UpdateButtons(hub: Hub, r: Release, more: @Composable () -> Unit = {}) {
+    val links = LocalUriHandler.current
+    fun open(url: String) { try { links.openUri(url) } catch (_: Exception) { hub.say("Couldn't open a browser.") } }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button({ open(r.apk) }) { Text("Download") }
+        TextButton({ open(r.page) }) { Text("What's new") }
+        more()
+    }
+}
+
+@Composable
 private fun PrinterScreen(hub: Hub, settings: Settings, onFull: () -> Unit, onEdit: () -> Unit) {
     val link by hub.client.link.collectAsStateWithLifecycle()
     val st by hub.client.status.collectAsStateWithLifecycle()
@@ -228,10 +255,12 @@ private fun PrinterScreen(hub: Hub, settings: Settings, onFull: () -> Unit, onEd
     var askStop by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         when (val l = link) { is Link.Retrying -> Notice(l.reason, "Connection settings" to onEdit); is Link.Blocked -> Notice(l.reason, "Connection settings" to onEdit); else -> {} }
+        UpdateCard(hub, settings)
         if (settings.showCamera) CameraCard(hub, settings, onFull)
         val s = st ?: return@Column
         if (link !is Link.Online) Text("Showing the last known values.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (s.errorCodes.isNotEmpty()) Notice("The printer reports code ${s.errorCodes.joinToString()}. Check its screen for details.")
+        WatchCard(hub, settings, s)
         JobPanel(hub, settings, s, can, busy) { askStop = true }
         Panel {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -289,6 +318,30 @@ private fun CameraCard(hub: Hub, settings: Settings, onFull: () -> Unit) {
             FilledTonalIconButton(onFull, Modifier.size(48.dp)) { Icon(painterResource(R.drawable.ic_full), "Full screen") }
         }
     }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun WatchCard(hub: Hub, settings: Settings, s: PrinterStatus) {
+    val w by hub.watch.state.collectAsStateWithLifecycle()
+    if (!w.on || !s.jobActive) return
+    if (w.alert) Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.errorContainer) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            val c = MaterialTheme.colorScheme.onErrorContainer
+            Text("This print may have failed", color = c, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text(if (w.pausedIt) "Lantern paused it. Check the camera picture." else "The camera shows what looks like loose plastic. Check the picture above.", color = c)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!w.pausedIt && s.phase == Phase.Active && !settings.locked) Button({ hub.watch.pause() }) { Text("Pause print") }
+                OutlinedButton({ hub.watch.dismiss() }, colors = ButtonDefaults.outlinedButtonColors(contentColor = c)) { Text(if (w.pausedIt) "Not a problem, resume" else "Not a problem") }
+            }
+        }
+    } else Text(when {
+        w.muted -> "Not watching for the rest of this print"
+        w.dark -> "Too dark to watch the print. Turn on the light."
+        w.blind -> "Can't watch the print: no camera picture"
+        w.last == null -> "Watching for failed prints"
+        else -> "Watching for failed prints. Last check: " + (if (w.last!! >= Sensitivity.of(settings.watchLevel).score) "possible problem" else "looks fine") + " (${(w.last!! * 100).toInt()} of 100)"
+    }, Modifier.padding(horizontal = 4.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

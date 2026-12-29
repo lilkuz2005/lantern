@@ -12,8 +12,8 @@ android {
         applicationId = "app.lantern.printer"
         minSdk = 29
         targetSdk = 35
-        versionCode = 7
-        versionName = "0.6.1"
+        versionCode = 8
+        versionName = (findProperty("asVersion") as String?) ?: ("0.7.0" + if (hasProperty("watchDir")) "-test" else "") // test builds count as older than the release
         ndk { abiFilters += "arm64-v8a" }
     }
     // Releases are signed with a private key that isn't in the repository. signing.properties (also private) names it:
@@ -33,6 +33,9 @@ android {
         release { signingConfig = by; isMinifyEnabled = false }
         debug { signingConfig = by }
     }
+    packaging { jniLibs.useLegacyPackaging = true } // compressed libraries keep the download small
+    // Test builds can carry the failure detector inside: -PwatchDir=<folder with watch-1.onnx>
+    (findProperty("watchDir") as String?)?.let { sourceSets["main"].assets.srcDir(it) }
     lint { checkReleaseBuilds = false }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     buildFeatures { compose = true; buildConfig = true }
@@ -48,6 +51,7 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("org.eclipse.paho:org.eclipse.paho.client.mqttv3:1.2.5")
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.22.0") // the last ones include usage reporting; this one doesn't
     testImplementation("junit:junit:4.13.2")
     // Android's stock org.json only exists on a device; tests use the same sources built as a plain jar.
     testImplementation(files("libs-test/orgjson.jar"))

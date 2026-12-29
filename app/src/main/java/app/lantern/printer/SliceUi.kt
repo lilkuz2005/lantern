@@ -172,11 +172,13 @@ private fun Choices(hub: Hub, s: SliceState, onAll: () -> Unit) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             s.error?.let { Notice(it) }
             s.items.find { !it.fits && it.id != item.id }?.let { Notice("${it.name} is bigger than the 256 mm build space.", "Show it" to { hub.pick(it.id) }) }
-            if (!item.fits) Notice("This is bigger than the 256 mm build space.", "Shrink to fit" to { val k = 250f / size.max(); hub.resize(k, k, k) })
+            if (!item.fits && item.pieces.size > 1) Notice("This is bigger than the 256 mm build space, but it's made of ${item.pieces.size} separate pieces.", "Separate the pieces" to { hub.separate() })
+            else if (!item.fits) Notice("This is bigger than the 256 mm build space.", "Shrink to fit" to { val k = 250f / size.max(); hub.resize(k, k, k) })
             else if (!s.placed && s.items.all { it.fits }) Notice("Everything together doesn't fit on the plate. Use fewer or make them smaller." + (if (value("enable_support") == "1") " Models with supports need extra room." else "") + if (s.inks.size > 1) " Several colors need room for a tower too." else "")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (s.items.size > 1) s.items.forEach { i -> FilterChip(i.id == item.id, { hub.pick(i.id) }, { Text(i.name + if (i.copies > 1) " ×${i.copies}" else "", Modifier.widthIn(max = 180.dp), maxLines = 1, overflow = TextOverflow.Ellipsis) }) }
                 AssistChip({ add.launch(arrayOf("*/*")) }, { Text("Add a model") }, enabled = s.busy == null)
+                if (item.pieces.size > 1 && item.fits) AssistChip({ hub.separate() }, { Text("Separate ${item.pieces.size} pieces") }, enabled = s.busy == null)
                 if (s.items.size > 1) AssistChip({ hub.removeItem(item.id) }, { Text("Remove", Modifier.semantics { contentDescription = "Remove ${item.name}" }) }, enabled = s.busy == null)
             }
             Row(verticalAlignment = Alignment.CenterVertically) {

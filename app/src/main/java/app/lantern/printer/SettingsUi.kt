@@ -92,11 +92,36 @@ fun SettingsScreen(hub: Hub, s: Settings, onEdit: () -> Unit) {
             }
         }
         Section("Alerts") {
-            ToggleRow("Tell me when a print ends", "Also when it pauses or needs attention. Shows progress in your notifications while printing and uses some battery.", s.alerts, onChange = setAlerts)
+            ToggleRow("Tell me when a print ends", "Also when it pauses or needs attention, with a picture from the camera. Shows progress in your notifications while printing and uses some battery.", s.alerts, onChange = setAlerts)
         }
         Section("Camera") {
             ToggleRow("Show on the Printer page", null, s.showCamera) { v -> hub.update { it.copy(showCamera = v) } }
             ToggleRow("Turn picture upside down", null, s.flipCamera) { v -> hub.update { it.copy(flipCamera = v) } }
+        }
+        Section("Watch for failed prints") {
+            val w by hub.watch.state.collectAsStateWithLifecycle(); val on = s.watch && s.alerts; val muted = MaterialTheme.colorScheme.onSurfaceVariant
+            ToggleRow("Look for spaghetti (test)", "While you print, your phone checks the printer's camera every few seconds and alerts you if it sees a tangle of loose plastic. Pictures stay on your phone.", on) { v ->
+                if (v) { setAlerts(true); hub.update { it.copy(watch = true) }; hub.watch.get() } else { hub.watch.cancel(); hub.update { it.copy(watch = false) } }
+            }
+            if (on) {
+                val g = w.getting
+                if (g != null) {
+                    Text("Downloading the detector, ${(g * 100).toInt()}% of ${WatchModel.SIZE / 1_000_000} MB"); LinearProgressIndicator({ g }, Modifier.fillMaxWidth(), drawStopIndicator = {}); TextButton({ hub.watch.cancel() }, contentPadding = PaddingValues(0.dp)) { Text("Cancel") }
+                } else if (!w.ready) {
+                    Text(w.error ?: "The detector is a one-time download of ${WatchModel.SIZE / 1_000_000} MB."); Button({ hub.watch.get() }) { Text("Download") }
+                } else {
+                    w.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    ToggleRow("Pause the print too", "Leave this off until you trust it. A wrong guess would stop a good print.", s.watchPause) { v -> hub.update { it.copy(watchPause = v) } }
+                    Text("Sensitivity")
+                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                        Sensitivity.entries.forEachIndexed { i, x -> SegmentedButton(s.watchLevel == x.id, { hub.update { it.copy(watchLevel = x.id) } }, SegmentedButtonDefaults.itemShape(i, 3), icon = {}) { Text(x.label, maxLines = 1) } }
+                    }
+                    Text("High catches more but gives more false alarms. Low waits until it's surer.", color = muted, style = MaterialTheme.typography.bodyMedium)
+                    OutlinedButton({ hub.watch.checkNow() }, enabled = !w.checking) { Text(if (w.checking) "Checking" else "Check the camera now") }
+                    Text("It looks for tangles, so it won't notice a single string or a blob on the nozzle. It can also miss failures, especially with black filament. Keep the printer's light on and your phone on the same Wi-Fi.", color = muted, style = MaterialTheme.typography.bodyMedium)
+                }
+            } else if (hub.watch.removable) TextButton({ hub.watch.remove() }, contentPadding = PaddingValues(0.dp)) { Text("Delete the ${WatchModel.SIZE / 1_000_000} MB detector") }
+            Text("Uses the failure detector from Obico, the makers of The Spaghetti Detective.", color = muted, style = MaterialTheme.typography.bodyMedium)
         }
         Section("Learning") {
             ToggleRow("Explain settings", "Plain-language help with pictures while you set up a print. Turn it off if you already know 3D printing.", s.explain) { v -> hub.update { it.copy(explain = v) } }
@@ -121,7 +146,14 @@ fun SettingsScreen(hub: Hub, s: Settings, onEdit: () -> Unit) {
             }
             TextButton({ showLog = !showLog }, contentPadding = PaddingValues(0.dp)) { Text(if (showLog) "Hide log" else "Show log") }
             if (showLog) log.takeLast(60).asReversed().forEach { Text(it, fontFamily = FontFamily.Monospace, fontSize = 13.sp) }
-            Text("Lantern ${BuildConfig.VERSION_NAME}", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+        }
+        Section("Updates") {
+            val u by hub.updates.state.collectAsStateWithLifecycle(); val r = u.found
+            Text(if (r != null) "You have Lantern ${BuildConfig.VERSION_NAME}. Version ${r.version} is out." else "You have Lantern ${BuildConfig.VERSION_NAME}.")
+            if (r != null) UpdateButtons(hub, r)
+            ToggleRow("Tell me about new versions", "Asks GitHub when you open Lantern. Nothing about you or your printer is sent.", s.updates) { v -> hub.update { it.copy(updates = v) }; if (v) hub.updates.opened() }
+            OutlinedButton({ hub.updates.check(true) }, enabled = !u.checking) { Text(if (u.checking) "Checking" else "Check now") }
+            u.result?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium) }
         }
     }
 }

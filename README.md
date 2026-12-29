@@ -18,6 +18,26 @@ Lantern is a personal project. It isn't made by or affiliated with Elegoo.
 
 <img src="docs/alert.png" alt="Print finished notification" width="560">
 
+### Spaghetti detection (test)
+
+New in 0.7.0: your phone can watch the printer's camera and warn you when a print turns into a tangle of loose plastic. It works in LAN Only mode, because the checking happens on your phone.
+
+| Watching a real print | The alert, from a test run |
+|---|---|
+| ![Printer page saying the last check looks fine, 0 of 100](docs/watching.png) | ![Card saying this print may have failed, with Pause print and Not a problem buttons](docs/failed.png) |
+
+**Turn it on:** Settings > Watch for failed prints. The first time, it downloads a 51 MB detector. After that it needs no internet.
+
+- It checks every few seconds during a print and gives each picture a score out of 100. Several high scores in a row set off the alert.
+- The alert comes with a camera picture and buttons to pause the print or say it's not a problem.
+- It can also pause the print by itself. That's off at first, because a wrong guess would stop a good print.
+- Low, Medium and High set how easily it warns you.
+- Camera pictures stay on your phone and are thrown away after each check.
+
+**What to expect:** this is an early test. It only looks for tangles, so it won't notice a single string, a blob on the nozzle or a part that came loose cleanly. It can miss real failures, most of all with black filament, and full plates haven't been tested yet. Keep the printer's light on, and keep your phone on the same Wi-Fi.
+
+**Please help test it.** If it warns you about a good print or misses a bad one, [open an issue](../../issues) with a camera picture, the filament color and the score it showed.
+
 ### Printed from Lantern
 
 All three were sliced on the phone:
@@ -29,7 +49,9 @@ All three were sliced on the phone:
 ## What it does
 
 - Live camera, temperatures, fans, speed, pause and stop
-- Alerts when a print finishes, pauses or needs attention
+- Alerts with a camera picture when a print finishes, pauses or needs attention
+- Spaghetti detection that runs on your phone (test)
+- A notice when a new version of Lantern is out
 - Files, print history, timelapses and Canvas filament slots
 - Slicing on the phone with ElegooSlicer's own engine and Elegoo's presets, from STL, OBJ, 3MF and zip files
 - Several models on a plate, supports, brims, auto orient, and most of the desktop slicer's settings
@@ -43,6 +65,8 @@ All three were sliced on the phone:
 3. On the printer, turn on LAN Only mode. Enter its IP address and access code in Lantern.
 
 You need a 64-bit ARM phone with Android 10 or later, on the same network as the printer. Lantern has only been tried on a Centauri Carbon 2 Combo with a 0.4 mm nozzle.
+
+**Internet use:** printing, slicing and watching all work without it. Lantern only goes online to ask GitHub about new versions, which you can turn off in Settings, and to download the detector if you want it.
 
 **Use it at your own risk.** Check the layers before you print, and don't leave a printer running unattended.
 
@@ -71,6 +95,12 @@ To rebuild the library: clone ElegooSlicer at v1.5.3.5, copy its `src/libslic3r`
 `engine/orca.patch`, then run `deps.sh`, `cfg.sh` and `ninja -C b/engine lanternslice`, and strip the result into `app/src/main/jniLibs/arm64-v8a/`.
 The engine leaves `Print`'s plate origin unset; the wrapper must set it or prints land in the wrong place.
 
+## Spaghetti detector
+The detector is [Obico](https://github.com/TheSpaghettiDetective/obico-server)'s failure detection model (AGPL-3.0), made four times smaller by
+`detector/make.py`. It runs with ONNX Runtime (MIT). `Watch.kt` downloads it from the `watch-1` release and checks its SHA-256.
+To build it into the app instead, put `watch-1.onnx` in a folder and add `-PwatchDir=/that/folder`.
+
+## License
 ElegooSlicer, OrcaSlicer, BambuStudio, PrusaSlicer and Slic3r are AGPL-3.0, so Lantern as a whole is AGPL-3.0 from version 0.3.0.
 You may use it freely; anyone you give the app to must be able to get this source.
 

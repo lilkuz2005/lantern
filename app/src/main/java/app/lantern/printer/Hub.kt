@@ -34,7 +34,8 @@ data class Incoming(val uri: Uri, val name: String)
 
 enum class Step { Preparing, Ready, Slicing, Done }
 /** One model on the plate. [matrix] is its turn, size and mirroring together; [shape] is measured with it applied. */
-data class Item(val id: Int, val name: String, val mesh: Mesh, val shape: Shape, val matrix: FloatArray = M3.identity, val copies: Int = 1, val original: Int = 0, val openEdges: Int = 0, val inks: List<Ink> = emptyList()) {
+data class Item(val id: Int, val name: String, val mesh: Mesh, val shape: Shape, val matrix: FloatArray = M3.identity, val copies: Int = 1, val original: Int = 0, val openEdges: Int = 0, val inks: List<Ink> = emptyList(),
+    /** What the engine found when the file holds several loose pieces. */ val pieces: List<JSONObject> = emptyList()) {
     val size get() = shape.box.let { b -> (0..2).map { b[it + 3] - b[it] } }
     /** Percent of the original, or null when it's stretched more one way than another. */
     val percent: Float? get() {
@@ -44,7 +45,7 @@ data class Item(val id: Int, val name: String, val mesh: Mesh, val shape: Shape,
     val fits get() = size.all { it <= 256f }
     val hangs get() = shape.overhang > 25
     fun file(dir: File) = File(dir, "clean-$id.stl")
-    fun delete(dir: File) { file(dir).delete(); inks.indices.forEach { File(dir, "clean-$id.stl.${it + 1}.stl").delete() } }
+    fun delete(dir: File) { dir.listFiles { f -> f.name.startsWith("clean-$id.stl") }?.forEach { it.delete() } }
 }
 /** Everything on the plate. Settings are shared; [picked] is the model that turning, sizing and copies apply to. */
 data class SliceState(
@@ -147,6 +148,9 @@ class Hub(private val app: Application) {
         }
     }.stateIn(scope, SharingStarted.WhileSubscribed(1000), Cam.Loading)
 
+    val watch = Watch(app, this, scope)
+    val updates = Updates(app.getSharedPreferences("updates", Context.MODE_PRIVATE), scope, ::note)
+
     private var linkJob: Job? = null
     private var stopJob: Job? = null
     private var filesJob: Job? = null
@@ -160,7 +164,11 @@ class Hub(private val app: Application) {
             client.status.filterNotNull().collect { s ->
                 printEvent(prev, s)?.let { (title, text) ->
                     note("$title. $text")
-                    if (visible) say(title) else if (settings.value.alerts) Alerts.post(app, title, text)
+                    if (visible) say(title)
+                    else if (settings.value.alerts && !(watch.state.value.pausedIt && s.phase == Phase.Paused)) { // the watcher's own alert already says so
+                        Alerts.post(app, title, text)
+                        scope.launch { watch.snapshot()?.let { b -> Alerts.post(app, title, text, b) } }
+                    }
                 }
                 if (prev?.jobActive == true && !s.jobActive) chosenSpeed.value = null
                 prev = s
@@ -186,7 +194,7 @@ class Hub(private val app: Application) {
 
     // --- connection lifetime ---
 
-    fun start() { visible = true; connect(); maybeMonitor() }
+    fun start() { visible = true; connect(); maybeMonitor(); if (settings.value.updates) updates.opened() }
     fun connect() {
         stopJob?.cancel()
         val c = _config.value ?: return
@@ -346,6 +354,27 @@ class Hub(private val app: Application) {
     }
     fun cancelAdding() { if (_slice.value?.adding == true) sliceJob?.cancel() }
 
+    /** Makes each loose piece a model of its own, turned, sized and colored like the whole was. */
+    private fun apart(i: Item, plates: List<String> = emptyList()): List<Item> = i.pieces.mapIndexed { n, r ->
+        val id = nextId++; val from = "clean-${i.id}.stl.g${n + 1}.stl"
+        sliceDir.listFiles { f -> f.name.startsWith(from) }?.forEach { it.renameTo(File(sliceDir, "clean-$id.stl" + it.name.removePrefix(from))) }
+        val parts = r.optJSONArray("parts")?.let { a -> (0 until a.length()).map { a.getJSONObject(it).getInt("triangles") } }.orEmpty()
+        val m = Mesh.readStl(File(sliceDir, "clean-$id.stl"), parts); val whole = i.pieces.sumOf { it.getInt("triangles") }
+        val plate = r.optInt("plate", -1); val alone = plate >= 0 && i.pieces.count { it.optInt("plate", -1) == plate } == 1
+        Item(id, (plates.getOrNull(plate)?.let { if (alone) it else "$it, piece ${n + 1}" } ?: "Piece ${n + 1}") + ", ${i.name}", m, m.measure(i.matrix), i.matrix, i.copies, if (i.original > 0) (i.original.toLong() * m.triangles / whole).toInt() else 0, r.optInt("openEdges"),
+            r.getJSONArray("inks").let { a -> (0 until a.length()).map { i.inks.getOrElse(a.getInt(it)) { _ -> i.inks[0] } } })
+    }.also { i.delete(sliceDir) }
+    fun separate() {
+        val s = _slice.value ?: return; val i = s.item ?: return
+        if (s.step != Step.Ready || s.busy != null || measureJob?.isActive == true || i.pieces.size < 2) return
+        if (s.items.sumOf { it.copies } + i.copies * (i.pieces.size - 1) > 60) { say("That would be too many models for one plate."); return }
+        _slice.update { it?.copy(busy = "Separating the pieces") }
+        measureJob = scope.launch {
+            try { val l = withContext(Dispatchers.IO) { apart(i) }; _slice.update { n -> n?.copy(items = n.items.flatMap { if (it.id == i.id) l else listOf(it) }, picked = l[0].id, laying = false, error = null)?.settle() } }
+            catch (e: CancellationException) { throw e } catch (e: Exception) { note("Separate: ${e.message}"); say(e.message ?: "That didn't work.") }
+            finally { _slice.update { it?.copy(busy = null) } }
+        }
+    }
     private suspend fun load(uri: Uri, title: String, type: String, fresh: Boolean): List<Item> {
         val raw = File(sliceDir, "raw"); val temp = File(sliceDir, "tmp")
         val res = withContext(Dispatchers.IO) {
@@ -355,7 +384,7 @@ class Hub(private val app: Application) {
         }
         try {
             val files = if (type == "zip") unzip(raw, title) else listOf(title to withContext(Dispatchers.IO) { File(sliceDir, "model.$type").also { it.delete(); raw.renameTo(it) } })
-            return files.mapIndexed { n, (name, file) ->
+            return files.flatMapIndexed { n, (name, file) ->
                 val id = nextId++; val clean = File(sliceDir, "clean-$id.stl"); val of = if (files.size > 1) "${n + 1} of ${files.size}: " else ""
                 val r = runEngine(app, JSONObject().put("resources", res.path).put("temp", temp.path).put("model", file.path).put("output", clean.path), "prepare") { p, t ->
                     _slice.update { if (it?.step == Step.Preparing) it.copy(progress = p, text = of + t) else it?.copy(busy = of + t) } }
@@ -367,7 +396,12 @@ class Hub(private val app: Application) {
                     val inks = if (parts.size > 1) partInks(parts.map { it.optString("color") }, first, client.trays.value.filter { it.loaded }.map(::ink)) else listOf(first)
                     if (m.triangles + _slice.value?.items.orEmpty().sumOf { it.mesh.triangles } > 3_000_000) throw IOException("That's too much detail for one plate. Print some of these separately.")
                     note("Model: ${r.optInt("original")} triangles, using ${m.triangles}, ${r.optInt("openEdges")} open edges")
-                    Item(id, name, m, m.measure(M3.identity), original = r.optInt("original"), openEdges = r.optInt("openEdges"), inks = inks)
+                    Item(id, name, m, m.measure(M3.identity), original = r.optInt("original"), openEdges = r.optInt("openEdges"), inks = inks, pieces = r.optJSONArray("pieces")?.let { a -> (0 until a.length()).map { a.getJSONObject(it) } }.orEmpty())
+                        .let { i ->
+                            val plates = r.optJSONArray("plates")?.let { a -> (0 until a.length()).map { a.getString(it).ifBlank { "Plate ${it + 1}" } } }.orEmpty()
+                            if (i.pieces.size < 2 || i.fits && plates.size < 2) listOf(i)
+                            else apart(i, plates).also { say(if (plates.size > 1) "This file has ${plates.size} plates: ${plates.joinToString(", ")}. Remove what you don't want to print." else "This file has ${it.size} separate pieces, so each one is now a model of its own.") }
+                        }
                 }
             }
         } finally { raw.delete() }

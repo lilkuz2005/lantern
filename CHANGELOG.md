@@ -1,5 +1,17 @@
 # Change log
 
+## 0.7.0 (December 29, 2026)
+
+**New**
+- Spaghetti detection (test): your phone checks the printer's camera during a print and warns you about a tangle of loose plastic. It runs on the phone, so it works in LAN Only mode. It's off until you turn it on in Settings, and needs a one-time 51 MB download. See the README for what it can and can't catch.
+- Alerts for finished, paused and stopped prints now come with a camera picture.
+- Lantern tells you when a new version is out. You can turn this off in Settings.
+- 3MF files with several plates open as separate models, named after their plates.
+- Files with loose pieces get a "Separate pieces" button.
+
+**Fixed**
+- A file whose pieces were spread out wider than the bed was treated as one model that was too big. Now each piece becomes its own model.
+
 ## 0.6.1 (December 28, 2026)
 
 **Fixed**

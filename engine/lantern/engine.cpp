@@ -10,10 +10,13 @@
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/GCode/ThumbnailData.hpp"
 #include "libslic3r/Model.hpp"
+#include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/Orient.hpp"
 #include "libslic3r/FlushVolCalc.hpp"
 #include "libslic3r/CustomGCode.hpp"
 #include <boost/algorithm/string/predicate.hpp>
+#include <unordered_map>
+#include <array>
 #include "libslic3r/Geometry.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/Print.hpp"
@@ -268,6 +271,70 @@ std::string lantern_slice(const std::string& text, std::function<void(int, const
 
 /* Reads any supported model and writes one clean binary STL for the screen and the slicer.
    Shapes with far more detail than a 0.4 mm nozzle can print are thinned out, moving the surface by about 0.05 mm at most. */
+namespace {
+struct Described { json value; json merge_into(json base) const { base.update(value); return base; } };
+/** Saves a model, whole and per color, and measures it. "inks" says which of the file's colors each part uses. */
+Described describe_mesh(const std::map<int, TriangleMesh>& by, const std::vector<int>& order, const ConfigOptionStrings* colors, const std::string& path) {
+    TriangleMesh mesh; json parts = json::array(), inks = json::array();
+    for (const auto& [tool, m] : by) {
+        mesh.merge(m); inks.push_back(std::find(order.begin(), order.end(), tool) - order.begin());
+        if (by.size() > 1) {
+            const std::string file = path + "." + std::to_string(parts.size() + 1) + ".stl"; TriangleMesh copy = m;
+            need(store_stl(file.c_str(), &copy, true), "Couldn't save the model.");
+            parts.push_back({{"file", file}, {"triangles", m.its.indices.size()}, {"color", colors && tool <= (int) colors->values.size() ? colors->values[tool - 1] : ""}});
+        }
+    }
+    const auto& its = mesh.its; double overhang = 0; float low = 1e9f; for (const auto& v : its.vertices) low = std::min(low, v.z());
+    for (const auto& f : its.indices) {
+        const Vec3f &a = its.vertices[f[0]], &b = its.vertices[f[1]], &c = its.vertices[f[2]]; const Vec3f n = (b - a).cross(c - a); const float len = n.norm();
+        if (len > 0 && n.z() / len < -0.77f && (a.z() + b.z() + c.z()) / 3 > low + 0.6f) overhang += len / 2;
+    }
+    TriangleMesh clean(its); need(store_stl(path.c_str(), &clean, true), "Couldn't save the model.");
+    const auto size = clean.bounding_box().size();
+    json r = {{"triangles", its.indices.size()}, {"overhang", overhang}, {"openEdges", its_num_open_edges(clean.its)}, {"size", {size.x(), size.y(), size.z()}}, {"inks", inks}};
+    if (by.size() > 1) r["parts"] = parts;
+    return {r};
+}
+/** Groups triangles that touch, then joins groups that share floor space (letters in a lid, a ring around a post), so only pieces lying apart come out separately. */
+std::vector<std::map<int, TriangleMesh>> loose_pieces(const std::map<int, TriangleMesh>& by) {
+    struct Hash { size_t operator()(const std::array<float, 3>& k) const { size_t h = 0; for (float f : k) h = h * 1000003u ^ std::hash<float>()(f); return h; } };
+    std::unordered_map<std::array<float, 3>, int, Hash> ids; std::vector<int> up; std::vector<std::array<float, 4>> box;
+    auto root = [&](int i) { while (up[i] != i) i = up[i] = up[up[i]]; return i; };
+    std::map<int, std::vector<int>> at;
+    for (const auto& [tool, m] : by) {
+        auto& v = at[tool]; v.reserve(m.its.vertices.size());
+        for (const auto& p : m.its.vertices) { const auto [it, fresh] = ids.try_emplace({p.x() + 0.f, p.y() + 0.f, p.z() + 0.f}, (int) up.size()); if (fresh) { up.push_back(it->second); box.push_back({p.x(), p.y(), p.x(), p.y()}); } v.push_back(it->second); }
+        for (const auto& f : m.its.indices) for (int k : {1, 2}) { const int a = root(v[f[0]]), b = root(v[f[k]]); if (a != b) up[b] = a; }
+    }
+    stop_if_cancelled();
+    std::vector<int> tops; for (int i = 0; i < (int) up.size(); ++i) { const int r = root(i); if (r == i) tops.push_back(i); }
+    for (int i = 0; i < (int) up.size(); ++i) { const int r = root(i); auto& b = box[r]; const auto& c = box[i]; b = {std::min(b[0], c[0]), std::min(b[1], c[1]), std::max(b[2], c[2]), std::max(b[3], c[3])}; }
+    if (tops.size() > 3000) return {};
+    for (bool again = true; again;) {
+        again = false;
+        for (size_t i = 0; i < tops.size(); ++i) for (size_t j = i + 1; j < tops.size();) {
+            auto &a = box[tops[i]], &b = box[tops[j]];
+            if (a[0] < b[2] + .5f && b[0] < a[2] + .5f && a[1] < b[3] + .5f && b[1] < a[3] + .5f) {
+                a = {std::min(a[0], b[0]), std::min(a[1], b[1]), std::max(a[2], b[2]), std::max(a[3], b[3])}; up[tops[j]] = tops[i]; tops.erase(tops.begin() + j); again = true;
+            } else ++j;
+        }
+    }
+    if (tops.size() < 2 || tops.size() > 20) return {};
+    std::map<int, int> number; for (int t : tops) number.emplace(t, (int) number.size());
+    std::vector<std::map<int, TriangleMesh>> out(tops.size());
+    for (const auto& [tool, m] : by) {
+        std::vector<indexed_triangle_set> part(tops.size()); std::vector<int> renamed(m.its.vertices.size(), -1); const auto& v = at[tool];
+        for (const auto& f : m.its.indices) {
+            auto& to = part[number.at(root(v[f[0]]))]; Vec3i32 g;
+            for (int k = 0; k < 3; ++k) { int& n = renamed[f[k]]; if (n < 0) { n = (int) to.vertices.size(); to.vertices.push_back(m.its.vertices[f[k]]); } g[k] = n; }
+            to.indices.push_back(g);
+        }
+        for (size_t n = 0; n < part.size(); ++n) if (!part[n].indices.empty()) out[n].emplace(tool, TriangleMesh(std::move(part[n])));
+    }
+    return out;
+}
+} // namespace
+
 std::string lantern_prepare(const std::string& text, std::function<void(int, const std::string&)> progress) {
     std::unique_lock<std::mutex> one(g_job, std::try_to_lock);
     if (!one.owns_lock()) return R"({"ok":false,"error":"The slicer is busy."})";
@@ -276,13 +343,22 @@ std::string lantern_prepare(const std::string& text, std::function<void(int, con
     try {
         const json job = json::parse(text);
         progress(0, "Reading the model"); set_resources_dir(job.at("resources")); set_data_dir(job.at("temp")); set_temporary_dir(job.at("temp"));
-        const std::string path = job.at("model"); Model model; DynamicPrintConfig project; bool bbl = false;
+        const std::string path = job.at("model"); Model model; DynamicPrintConfig project; bool bbl = false; PlateDataPtrs plates;
         if (boost::algorithm::iends_with(path, ".3mf")) {
             ConfigSubstitutionContext sub(ForwardCompatibilitySubstitutionRule::EnableSilent);
-            try { model = Model::read_from_file(path, &project, &sub, LoadStrategy::AddDefaultInstances | LoadStrategy::LoadModel | LoadStrategy::LoadConfig, nullptr, nullptr, &bbl); }
-            catch (const std::exception&) { model = Model(); project.clear(); }
+            try { model = Model::read_from_file(path, &project, &sub, LoadStrategy::AddDefaultInstances | LoadStrategy::LoadModel | LoadStrategy::LoadConfig, &plates, nullptr, &bbl); }
+            catch (const std::exception&) { model = Model(); project.clear(); plates.clear(); }
         }
         if (model.objects.empty()) model = Model::read_from_file(path, nullptr, nullptr, LoadStrategy::AddDefaultInstances | LoadStrategy::LoadModel);
+        // Which plate of the file each spot belongs to, so pieces can carry the plate's name ("With logo", "Without logo").
+        std::vector<std::pair<BoundingBoxf3, int>> spots; json named = json::array();
+        for (const auto* p : plates) {
+            bool used = false;
+            for (const auto& [id, at] : p->obj_inst_map) for (auto* o : model.objects) for (size_t i = 0; i < o->instances.size(); ++i)
+                if (at.second > 0 && (int) o->instances[i]->loaded_id == at.second) { spots.emplace_back(o->instance_bounding_box(i), (int) named.size()); used = true; }
+            if (used) named.push_back(p->plate_name);
+        }
+        release_PlateData_list(plates);
         // One mesh per filament the file asks for. Most files have just one.
         std::map<int, TriangleMesh> by; bool painted = false;
         for (auto* o : model.objects) for (auto* v : o->volumes) if (v->is_model_part()) {
@@ -305,26 +381,21 @@ std::string lantern_prepare(const std::string& text, std::function<void(int, con
                 done += n; mesh.merge(TriangleMesh(its));
             }
         }
-        if (by.size() > 1) {
-            const auto* colors = project.option<ConfigOptionStrings>("filament_colour"); json parts = json::array();
-            for (auto& [tool, m] : by) {
-                const std::string file = job.at("output").get<std::string>() + "." + std::to_string(parts.size() + 1) + ".stl";
-                need(store_stl(file.c_str(), &m, true), "Couldn't save the model.");
-                parts.push_back({{"file", file}, {"triangles", m.its.indices.size()}, {"color", colors && tool <= (int) colors->values.size() ? colors->values[tool - 1] : ""}});
+        const auto* colors = project.option<ConfigOptionStrings>("filament_colour"); std::vector<int> order; for (const auto& [tool, m] : by) order.push_back(tool);
+        out = describe_mesh(by, order, colors, job.at("output")).merge_into(out);
+        // Files often hold several loose pieces, sometimes laid out for a bigger plate or for two. Each one can become a model of its own.
+        const auto groups = loose_pieces(by);
+        if (groups.size() >= 2 && groups.size() <= 20) {
+            json pieces = json::array();
+            for (const auto& g : groups) {
+                json piece = describe_mesh(g, order, colors, job.at("output").get<std::string>() + ".g" + std::to_string(pieces.size() + 1) + ".stl").value;
+                BoundingBoxf3 b; for (const auto& [tool, m] : g) b.merge(m.bounding_box()); const Vec3d c = b.center();
+                for (const auto& [at, plate] : spots) if (c.x() >= at.min.x() && c.x() <= at.max.x() && c.y() >= at.min.y() && c.y() <= at.max.y()) { piece["plate"] = plate; break; }
+                pieces.push_back(piece);
             }
-            out["parts"] = parts;
+            out["pieces"] = pieces; if (named.size() > 1) out["plates"] = named;
         }
-        out["painted"] = painted;
-        auto& its = mesh.its;
-        double overhang = 0; float low = 1e9f; for (const auto& v : its.vertices) low = std::min(low, v.z());
-        for (const auto& f : its.indices) {
-            const Vec3f &a = its.vertices[f[0]], &b = its.vertices[f[1]], &c = its.vertices[f[2]]; const Vec3f n = (b - a).cross(c - a); const float len = n.norm();
-            if (len > 0 && n.z() / len < -0.77f && (a.z() + b.z() + c.z()) / 3 > low + 0.6f) overhang += len / 2;
-        }
-        TriangleMesh clean(std::move(its));
-        need(store_stl(job.at("output").get<std::string>().c_str(), &clean, true), "Couldn't save the model.");
-        const auto size = clean.bounding_box().size();
-        out.update({{"ok", true}, {"triangles", clean.its.indices.size()}, {"original", before}, {"overhang", overhang}, {"openEdges", its_num_open_edges(clean.its)}, {"size", {size.x(), size.y(), size.z()}}});
+        out["painted"] = painted; out["ok"] = true; out["original"] = before;
         progress(100, "Done");
     } catch (const CanceledException&) { out = {{"ok", false}, {"cancelled", true}}; }
     catch (const std::bad_alloc&) { out = {{"ok", false}, {"error", "The phone ran out of memory. Try a simpler model."}}; }
