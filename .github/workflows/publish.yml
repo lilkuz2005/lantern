@@ -1,0 +1,18 @@
+name: Publish release
+# Runs only when someone taps "Run workflow". It publishes the files waiting on the "to-publish" branch.
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: to-publish, fetch-depth: 1 }
+      - name: Check the files and publish
+        env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
+        run: |
+          set -euo pipefail
+          sha256sum --check --strict SHA256SUMS
+          TAG=$(cat TAG); [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          gh release create "$TAG" Lantern.apk --target "$(cat COMMIT)" --latest --title "Lantern ${TAG#v}" --notes-file NOTES.md
