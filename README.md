@@ -8,13 +8,23 @@ Lantern is a personal project. It isn't made by or affiliated with Elegoo.
 |---|---|---|
 | ![Printer page with the live camera during a print](docs/camera.png) | ![Sliced two-color cube with its layers](docs/preview.png) | ![Sliced hard drive caddy with supports in purple and brim in blue](docs/supports.png) |
 
-| Pick colors by slot or height | Built-in help |
-|---|---|
-| ![Setting a color change at 10 mm](docs/colors.png) | ![Explaining color changes](docs/help.png) |
+| Size, turn and copy models | Pick colors by slot or height | Built-in help |
+|---|---|---|
+| ![A model lying on the plate with buttons to turn, resize and copy it](docs/model.png) | ![Setting a color change at 10 mm](docs/colors.png) | ![Explaining color changes](docs/help.png) |
 
-Printed from Lantern in black and gray, with one color change at 10 mm:
+**Full-screen camera,** and an alert when your print is done:
 
-<img src="docs/cube.jpg" alt="Two-color test cube, black below and gray above" width="360">
+<img src="docs/fullscreen.jpg" alt="Full-screen live camera with a finished chute on the plate" width="560">
+
+<img src="docs/alert.png" alt="Print finished notification" width="560">
+
+### Printed from Lantern
+
+All three were sliced on the phone:
+
+| Two-color cube | Waste chute | PS2 hard drive caddy |
+|---|---|---|
+| ![Test cube, black below and gray above](docs/cube.jpg) | ![Black waste chute](docs/chute.jpg) | ![Gray caddy holding a hard drive in a PS2](docs/caddy.jpg) |
 
 ## What it does
 
