@@ -1,6 +1,6 @@
 # Lantern
 
-An Android app for the **Elegoo Centauri Carbon 2** in LAN Only mode. Watch and control your prints, and slice models right on your phone. No account and no cloud.
+An Android app for the **Elegoo Centauri Carbon 2** in LAN Only mode. Watch and control your prints, and slice models right on your phone, a tablet, or a big screen in desktop mode. No account and no cloud.
 
 Lantern is a personal project. It isn't made by or affiliated with Elegoo.
 
@@ -18,9 +18,24 @@ Lantern is a personal project. It isn't made by or affiliated with Elegoo.
 
 <img src="docs/alert.png" alt="Print finished notification" width="560">
 
+### Desktop mode and tablets
+
+New in 0.8.0: Lantern fills a big screen. Connect a phone that has Android desktop mode to a monitor or TV, or use a tablet, and the plate sits next to the settings.
+
+<img src="docs/desktop.png" alt="Wide layout with the 3D plate on the left, a right-click menu on the model, and slicer settings on the right" width="800">
+
+| | Mouse | Touch |
+|---|---|---|
+| Turn the view | Left drag | One finger |
+| Move the view | Right drag | Two fingers |
+| Zoom | Wheel | Pinch |
+| Model menu | Right click | Long press |
+
+Press **F1** for the keyboard shortcuts, or open them from Settings. The desktop window has been tried on a Pixel 9 Pro XL connected to a TV. If something looks off on your tablet or phone, [open an issue](../../issues) with the model name and a screenshot.
+
 ### Spaghetti detection (test)
 
-New in 0.7.0: your phone can watch the printer's camera and warn you when a print turns into a tangle of loose plastic. It works in LAN Only mode, because the checking happens on your phone.
+Your phone can watch the printer's camera and warn you when a print turns into a tangle of loose plastic. It works in LAN Only mode, because the checking happens on your phone.
 
 | Watching a real print | The alert, from a test run |
 |---|---|
@@ -53,6 +68,7 @@ All three were sliced on the phone:
 - Spaghetti detection that runs on your phone (test)
 - A notice when a new version of Lantern is out
 - Files, print history, timelapses and Canvas filament slots
+- A wide layout with mouse and keyboard support for desktop mode and tablets
 - Slicing on the phone with ElegooSlicer's own engine and presets, from STL, OBJ, 3MF and zip files
 - 289 filament presets: Elegoo's own, generic ones, and brands such as Bambu, Polymaker, Overture, SUNLU and eSUN
 - Presets for 0.2, 0.4, 0.6 and 0.8 mm nozzles
@@ -66,7 +82,7 @@ All three were sliced on the phone:
 2. Allow installs from your browser if Android asks.
 3. On the printer, turn on LAN Only mode. Enter its IP address and access code in Lantern.
 
-You need a 64-bit ARM phone with Android 10 or later, on the same network as the printer. Lantern has only been tried on a Centauri Carbon 2 Combo with a 0.4 mm nozzle and PLA. The other nozzles and filaments use ElegooSlicer's settings, so tell us how they go.
+You need a 64-bit ARM phone or tablet with Android 10 or later, on the same network as the printer. Lantern has only been tried on a Centauri Carbon 2 Combo with a 0.4 mm nozzle and PLA. The other nozzles and filaments use ElegooSlicer's settings, so tell us how they go.
 
 **Internet use:** printing, slicing and watching all work without it. Lantern only goes online to ask GitHub about new versions, which you can turn off in Settings, and to download the detector if you want it.
 

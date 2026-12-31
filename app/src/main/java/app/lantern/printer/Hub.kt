@@ -27,7 +27,7 @@ import java.util.*
 
 class LanternApplication : Application() { val hub by lazy { Hub(this) } }
 
-data class FilesState(val storage: String = "local", val loading: Boolean = false, val files: List<PrintFile>? = null, val disk: Disk? = null, val error: String? = null)
+data class FilesState(val storage: String = "local", val loading: Boolean = false, val files: List<PrintFile>? = null, val disk: Disk? = null, val noDisk: Boolean = false, val error: String? = null)
 data class HistoryState(val loading: Boolean = false, val items: List<PastPrint>? = null, val error: String? = null)
 data class Upload(val name: String, val progress: Float)
 data class Incoming(val uri: Uri, val name: String)
@@ -113,6 +113,7 @@ class Hub(private val app: Application) {
     // A channel, so a message sent while the screen is still opening waits instead of getting lost.
     private val outbox = Channel<String>(8, BufferOverflow.DROP_OLDEST)
     val messages = outbox.receiveAsFlow()
+    val keys = Keys()
     private val _slice = MutableStateFlow<SliceState?>(null)
     val slice: StateFlow<SliceState?> = _slice.asStateFlow()
     val presets by lazy { Presets(app) }
@@ -260,6 +261,28 @@ class Hub(private val app: Application) {
         loadFiles(storage)
     }
 
+    /** How far a delete of several files has got, as done and total. */
+    val deleting = MutableStateFlow<Pair<Int, Int>?>(null)
+
+    /** One file per message, each sent once. What's gone is judged by the printer's list afterward, not by its replies. */
+    fun deleteMany(storage: String, names: List<String>) = act("delete") {
+        try {
+            var silent = 0; var i = 0
+            while (i < names.size && silent < 2) {
+                deleting.value = i to names.size
+                val st = client.status.value
+                if (st?.jobActive == true && st.fileName == names[i].substringAfterLast('/')) { i++; continue }
+                try { client.remove(storage, names[i]); silent = 0 } catch (e: PrinterReplyException) { note("Delete: ${e.message}"); silent = 0 } catch (e: NoAnswerException) { note("Delete: no answer"); silent++ }
+                i++
+            }
+            val left = client.listFiles(storage).map { it.name }.toSet(); val kept = names.count { it in left }; val gone = names.size - kept
+            say(if (kept == 0) "$gone ${if (gone == 1) "file" else "files"} deleted" else "$gone of ${names.size} files deleted. The printer still lists $kept.")
+        } finally {
+            deleting.value = null
+            if (_files.value.storage == storage) loadFiles(storage)
+        }
+    }
+
     // --- files ---
 
     fun loadFiles(storage: String = _files.value.storage) {
@@ -269,8 +292,8 @@ class Hub(private val app: Application) {
             try {
                 val list = client.listFiles(storage)
                 _files.update { it.copy(loading = false, files = list) }
-                val d = try { client.disk(storage) } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
-                _files.update { it.copy(disk = d) }
+                val d = try { client.disk(storage) } catch (e: CancellationException) { throw e } catch (e: Exception) { note("Free space ($storage): ${e.message}"); null }
+                _files.update { it.copy(disk = d, noDisk = d == null) }
             } catch (e: CancellationException) { throw e } catch (e: Exception) {
                 note("File list ($storage): ${e.message}")
                 _files.update { it.copy(loading = false, error = if (storage == "u-disk") "Couldn't read a USB drive. Is one plugged into the printer?" else "Couldn't load the files. ${e.message}") }
@@ -349,7 +372,7 @@ class Hub(private val app: Application) {
                     if (now != null && off && hangs.isNotEmpty()) say("Supports turned on for ${hangs[0].name}.")
                     s.copy(step = Step.Ready, items = s.items + new, picked = new.last().id, error = null, options = if (off && hangs.isNotEmpty()) catalog.with(s.options, "enable_support", "1") else s.options).settle()
                 }
-            } catch (e: CancellationException) { throw e } catch (e: OutOfMemoryError) { fail("That model is too big for this phone.") } catch (e: Exception) { fail(e.message ?: "Couldn't open that model.") }
+            } catch (e: CancellationException) { throw e } catch (e: OutOfMemoryError) { fail("That model is too big for this device.") } catch (e: Exception) { fail(e.message ?: "Couldn't open that model.") }
             finally { zipPick.value = null; if (now != null) _slice.update { it?.copy(busy = null, adding = false) } }
         }
     }
@@ -589,6 +612,34 @@ class Hub(private val app: Application) {
                 saveMedia(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, p.name.removeSuffix(".gcode") + ".mp4", "video/mp4", Environment.DIRECTORY_MOVIES) { downloadFile(c.host, ports.http, c.accessCode, p.videoUrl, it) }
                 say("Saved to Movies/Lantern")
             } catch (e: CancellationException) { throw e } catch (e: Exception) { note("Timelapse: ${e.message}"); say(e.message ?: "Couldn't save the video.") } finally { _busy.update { it - "save" } }
+        }
+    }
+
+    /** Copies a print file from the printer to wherever the phone's file picker pointed, such as a USB drive plugged into the phone. */
+    fun saveFile(file: PrintFile, to: Uri) {
+        if ("save" in _busy.value) return
+        val c = _config.value ?: return
+        _busy.update { it + "save" }
+        scope.launch {
+            var ok = false
+            try {
+                val got = withContext(Dispatchers.IO) {
+                    var n = 0L
+                    (app.contentResolver.openOutputStream(to, "w") ?: throw IOException("Couldn't open that place on your phone.")).use { o ->
+                        downloadFile(c.host, ports.http, c.accessCode, file.name, object : OutputStream() {
+                            override fun write(b: Int) { o.write(b); n++ }
+                            override fun write(b: ByteArray, off: Int, len: Int) { o.write(b, off, len); n += len }
+                        })
+                    }
+                    n
+                }
+                if (got == 0L || (file.size > 0 && got != file.size)) throw IOException("The copy came out incomplete. Try again.")
+                ok = true; say("Copy saved")
+            } catch (e: CancellationException) { throw e } catch (e: Exception) { note("Save a copy: ${e.message}"); say(e.message ?: "Couldn't save the copy.") } finally {
+                // Never leave half a print file behind that looks like a good one.
+                if (!ok) runCatching { android.provider.DocumentsContract.deleteDocument(app.contentResolver, to) }
+                _busy.update { it - "save" }
+            }
         }
     }
 

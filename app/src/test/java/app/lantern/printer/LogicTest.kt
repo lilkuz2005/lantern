@@ -53,4 +53,27 @@ class LogicTest {
         val shaded = IntArray(100) { (0xFF shl 24) or ((20 + it / 5) * 0x010101) }; lighten(shaded); assertTrue((shaded[99] and 255) - (shaded[0] and 255) > 40)
         val grey = IntArray(100) { 0xFF747C7E.toInt() }; lighten(grey); assertEquals(0xFF747C7E.toInt(), grey[5])
     }
+
+    @Test fun readsFreeSpaceOnlyWhenClear() {
+        fun d(j: String) = Parse.disk(org.json.JSONObject(j))
+        assertEquals(Disk(8589934592, 4294967296), d("""{"error_code":0,"total_bytes":8589934592,"free_bytes":4294967296,"used_bytes":4294967296}"""))
+        assertEquals(Disk(1000000000, 400000000), d("""{"disk_info":{"totalSize":1000000000,"available":600000000}}"""))
+        assertEquals(Disk(1000000000, 400000000), d("""{"total":"1000000000","used":"400000000"}"""))
+        for (j in listOf("{}", """{"total_bytes":1000000000}""", """{"total":7400,"used":100}""", """{"total_bytes":1000000000,"free_bytes":2000000000}""")) assertNull(j, d(j))
+    }
+    @Test fun emptyingTheListIsNoticed() {
+        val all = listOf("a", "b", "c")
+        assertTrue(emptiesAll(setOf("a", "b", "c"), all, null)); assertTrue(emptiesAll(setOf("a", "b"), all, "c"))
+        assertFalse(emptiesAll(setOf("a", "b"), all, null)); assertFalse(emptiesAll(setOf("a"), listOf("a"), null)); assertFalse(emptiesAll(emptySet(), all, null))
+    }
+    @Test fun layoutSuitsTheWindow() {
+        assertEquals(Room(false, false), Room.of(411, 890)) // phone
+        assertEquals(Room(true, true), Room.of(890, 411)) // phone on its side
+        assertEquals(Room(true, false), Room.of(800, 1280)) // tablet, upright
+        assertEquals(Room(true, true), Room.of(1280, 800)); assertEquals(Room(true, true), Room.of(1920, 1080))
+        assertEquals(Room(false, false), Room.of(400, 480)); assertEquals(Room(true, false), Room.of(620, 600)) // small desktop windows
+    }
+    @Test fun shortcutsDontClash() {
+        for ((g, l) in SHORTCUTS) assertEquals(g, l.size, l.map { it.code to it.meta }.distinct().size)
+    }
 }

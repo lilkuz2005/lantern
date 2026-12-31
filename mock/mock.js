@@ -37,7 +37,7 @@ const H={1001:()=>({error_code:0,hostname:'Centauri Carbon 2',machine_model:'Cen
  1036:()=>({error_code:0,total:3,history_task_list:[{task_id:'a',task_name:'Cable clip x12.gcode',begin_time:1798200000,end_time:1798207440,task_status:1,time_lapse_video_status:2,time_lapse_video_url:'video/Cable clip x12.mp4'},{task_id:'b',task_name:'Phone stand v3.gcode',begin_time:1798220000,end_time:1798222000,task_status:2,time_lapse_video_status:0,time_lapse_video_url:''},{task_id:'c',task_name:'Calibration cube.gcode',begin_time:1798230000,end_time:1798234000,task_status:1,time_lapse_video_status:1,time_lapse_video_url:'picture/Calibration cube20261225'}]}),
  1047:p=>{if(!keys(p,'storage_media','file_path')||!Array.isArray(p.file_path))return bad;files=files.filter(f=>!p.file_path.includes(f.filename));return ok},
  1051:p=>/^picture\//.test(p.url)?ok:bad,
- 1048:()=>({error_code:0,total_bytes:31021039616,used_bytes:2347827200}),
+ 1048:()=>process.env.NODISK?{error_code:1001}:({error_code:0,total_bytes:31021039616,used_bytes:2347827200}),
  2005:()=>({error_code:0,canvas_info:{active_tray_id:0,canvas_list:[{canvas_id:0,connected:1,tray_list:[tray(0,'#FF9628','PLA Basic',2),tray(1,'#FFFFFF','PLA Basic',1),tray(2,'#2850DF','PLA Silk',1),tray(3,'','',0)]}]}})};
 aedes.on('publish',(pk,cl)=>{ if(!cl)return; let j;try{j=JSON.parse(pk.payload)}catch{return}
  const t=pk.topic.split('/'); if(t[1]!==SN)return;
@@ -61,7 +61,7 @@ let up=null;http.createServer((q,s)=>{const u=new URL(q.url,'http://x');
   up.parts.push(b);up.n+=b.length;if(up.n===+m[3]){const all=Buffer.concat(up.parts);if(MODE==='corrupt'||crypto.createHash('md5').update(all).digest('hex')!==h['x-file-md5'])return say({error_code:9004});
    files.push({filename:Buffer.from(h['x-file-name'],'latin1').toString(),size:all.length,create_time:1798290000,layer:88,print_time:1800,total_filament_used:7,type:'file',color_map:((all.toString('latin1').match(/; filament_colour = (.*)/)||[,'#2850DF'])[1]).split(';').map((c,t)=>({t,color:c,name:'PLA'}))});console.log('UPLOADED',all.length)}
   say({error_code:0,offset:+m[2]})});return}
- if(u.pathname==='/download'){if(u.searchParams.get('X-Token')!==CODE||!u.searchParams.get('file_name').startsWith('video/'))return; s.writeHead(200,{'Content-Type':'video/mp4'});s.write(Buffer.alloc(300000,7));return s.end(Buffer.alloc(5,9))}
+ if(u.pathname==='/download'){const g=files.find(f=>f.filename===u.searchParams.get('file_name'));if(g&&u.searchParams.get('X-Token')===CODE){s.writeHead(200,{'Content-Length':g.size});return s.end(Buffer.alloc(g.size,65))}if(u.searchParams.get('X-Token')!==CODE||!u.searchParams.get('file_name').startsWith('video/'))return; s.writeHead(200,{'Content-Type':'video/mp4'});s.write(Buffer.alloc(300000,7));return s.end(Buffer.alloc(5,9))}
  s.statusCode=404;s.end()}).listen(REAL?80:20080);
 let cams=0;http.createServer((q,s)=>{if(cams>=1){console.log('CAM second connection!')}cams++;s.writeHead(200,{'Content-Type':'multipart/x-mixed-replace; boundary=--frame_boundary'});let i=0;const h=setInterval(()=>{const b=fs.readFileSync(`${__dirname}/f${i++%12}.jpg`);s.write('--frame_boundary\r\nContent-Type: image/jpeg\r\n'+(MODE==='nolen'?'':`Content-Length: ${b.length}\r\n`)+'\r\n');s.write(b);s.write('\r\n')},REAL?1500:100);q.on('close',()=>{cams--;clearInterval(h)})}).listen(REAL?8080:28080);
 console.log('mock up',MODE);

@@ -19,8 +19,10 @@
         android:theme="@style/Theme.Lantern"
         android:usesCleartextTraffic="true">
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|uiMode"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|uiMode|density|keyboard|keyboardHidden|navigation|touchscreen"
             android:windowSoftInputMode="adjustResize">
+            <!-- The first size of the window on a desktop screen, and the smallest it can be dragged to. -->
+            <layout android:defaultWidth="1200dp" android:defaultHeight="760dp" android:gravity="center" android:minWidth="380dp" android:minHeight="480dp" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

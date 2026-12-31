@@ -1,8 +1,11 @@
 package app.lantern.printer
 
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -25,6 +28,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalUriHandler
@@ -40,6 +44,8 @@ import kotlinx.coroutines.flow.collectLatest
 import java.text.DateFormat
 import java.util.*
 import kotlin.math.roundToInt
+
+private val TABS = listOf("Printer" to R.drawable.ic_home, "Files" to R.drawable.ic_folder, "History" to R.drawable.ic_history, "Settings" to R.drawable.ic_settings)
 
 @Composable
 fun LanternApp(hub: Hub) {
@@ -64,7 +70,18 @@ fun LanternApp(hub: Hub) {
         LaunchedEffect(openFile) { if (openFile != null) tab = 1 }
         LaunchedEffect(Unit) { hub.messages.collectLatest { snack.showSnackbar(it) } }
         DisposableEffect(settings.keepOn, full) { view.keepScreenOn = settings.keepOn || full; onDispose { view.keepScreenOn = false } }
-        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        val room = room(); var help by remember { mutableStateOf(false) }; var over by remember { mutableStateOf(false) }
+        val up by hub.upload.collectAsStateWithLifecycle()
+        val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(hub::offer) }
+        fun canOpen() = config != null && !editing && !settings.locked && up == null && (slice == null || slice!!.step == Step.Ready && slice!!.busy == null)
+        OnKeys(hub) { e -> when {
+            e.plain(KeyEvent.KEYCODE_F1) -> { help = true; true }
+            e.ctrl(KeyEvent.KEYCODE_O) && canOpen() -> { full = false; open.launch(arrayOf("*/*")); true }
+            e.keyCode in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_4 && e.ctrl(e.keyCode) && config != null && !editing && slice == null -> { full = false; tab = e.keyCode - KeyEvent.KEYCODE_1; true }
+            else -> false
+        } }
+        if (help) ShortcutsDialog { help = false }
+        Surface(Modifier.fillMaxSize().dropFiles(hub, ::canOpen) { over = it }, color = MaterialTheme.colorScheme.background) {
             when {
                 config == null || editing -> SetupScreen(config, onCancel = { editing = false }) { hub.save(it); editing = false; tab = 0 }
                 full -> Box { FullCamera(hub, settings) { full = false }; SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).safeDrawingPadding()) }
@@ -74,15 +91,19 @@ fun LanternApp(hub: Hub) {
                     snackbarHost = { SnackbarHost(snack) },
                     topBar = { Header(hub) },
                     bottomBar = {
-                        NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
-                            listOf("Printer" to R.drawable.ic_home, "Files" to R.drawable.ic_folder, "History" to R.drawable.ic_history, "Settings" to R.drawable.ic_settings).forEachIndexed { i, (name, icon) ->
+                        if (!room.rail) NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+                            TABS.forEachIndexed { i, (name, icon) ->
                                 NavigationBarItem(tab == i, { tab = i }, { Icon(painterResource(icon), null) }, label = { Text(name) })
                             }
                         }
                     },
                 ) { pad ->
                     if (tab != 0) BackHandler { tab = 0 }
-                    Column(Modifier.padding(pad).fillMaxSize()) {
+                    Row(Modifier.padding(pad).fillMaxSize()) {
+                    if (room.rail) NavigationRail(containerColor = MaterialTheme.colorScheme.background, windowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Start)) {
+                        TABS.forEachIndexed { i, (name, icon) -> NavigationRailItem(tab == i, { tab = i }, { Icon(painterResource(icon), null) }, label = { Text(name) }) }
+                    }
+                    Column(Modifier.weight(1f).fillMaxHeight()) {
                         UploadBar(hub)
                         Box(Modifier.weight(1f)) {
                             when (tab) {
@@ -93,8 +114,12 @@ fun LanternApp(hub: Hub) {
                             }
                         }
                     }
+                    }
                 }
             }
+        }
+        if (over) Box(Modifier.fillMaxSize().padding(12.dp).border(3.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(20.dp)), contentAlignment = Alignment.Center) {
+            Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.primaryContainer) { Text("Drop to open in Lantern", Modifier.padding(horizontal = 24.dp, vertical = 12.dp), style = MaterialTheme.typography.titleMedium) }
         }
         openFile?.let { FileSheet(hub, settings, it) { hub.openFile.value = null } }
         incoming?.let { f ->
@@ -143,9 +168,9 @@ private fun SetupScreen(current: PrinterConfig?, onCancel: () -> Unit, onSave: (
     var advanced by rememberSaveable { mutableStateOf(serial.isNotBlank()) }
     val hostOk = Regex("""(\d{1,3}\.){3}\d{1,3}""").matches(host.trim()) && host.trim().split('.').all { it.toInt() <= 255 }
     if (current != null) BackHandler(onBack = onCancel)
-    Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    Box(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) { Column(Modifier.widthIn(max = 520.dp).fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Text("Connect to your printer", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
-        Text("Turn on LAN Only mode on the printer, and connect this phone to the same Wi-Fi.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Turn on LAN Only mode on the printer, and connect this device to the same Wi-Fi.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         OutlinedTextField(host, { host = it }, Modifier.fillMaxWidth(), label = { Text("IP address") }, supportingText = { Text("Settings > Network on the printer") },
             singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next))
         OutlinedTextField(code, { code = it }, Modifier.fillMaxWidth(), label = { Text("Access code") }, supportingText = { Text("Settings > Device on the printer. Capital letters matter.") },
@@ -156,8 +181,8 @@ private fun SetupScreen(current: PrinterConfig?, onCancel: () -> Unit, onSave: (
         else TextButton({ advanced = true }) { Text("Advanced") }
         Button({ onSave(PrinterConfig(host.trim(), code.trim(), serial.trim())) }, Modifier.fillMaxWidth().height(52.dp), enabled = hostOk && code.isNotBlank()) { Text("Connect") }
         if (current != null) OutlinedButton(onCancel, Modifier.fillMaxWidth().height(52.dp)) { Text("Cancel") }
-        Text("The code stays on this phone.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
+        Text("The code stays on this device.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    } }
 }
 
 @Composable
@@ -188,6 +213,8 @@ private fun FullCamera(hub: Hub, settings: Settings, onClose: () -> Unit) {
         CameraImage(cam, settings.flipCamera, Modifier.fillMaxSize()
             .pointerInput(Unit) { detectTapGestures(onDoubleTap = { if (zoom > 1f) { zoom = 1f; pan = Offset.Zero } else zoom = 2.5f }) }
             .transformable(move)
+            .pointerInput(w, h) { awaitPointerEventScope { while (true) { val e = awaitPointerEvent(); if (e.type == PointerEventType.Scroll) {
+                zoom = (zoom * if (e.changes.sumOf { it.scrollDelta.y.toDouble() } < 0) 1.15f else .87f).coerceIn(1f, 6f); val mx = w * (zoom - 1) / 2; val my = h * (zoom - 1) / 2; pan = Offset(pan.x.coerceIn(-mx, mx), pan.y.coerceIn(-my, my)); e.changes.forEach { it.consume() } } } } }
             .graphicsLayer { scaleX = zoom; scaleY = zoom; translationX = pan.x; translationY = pan.y })
         Row(Modifier.safeDrawingPadding().padding(12.dp).align(Alignment.TopEnd), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (cam is Cam.Frame) FilledTonalIconButton({ hub.savePhoto() }, Modifier.size(48.dp)) { Icon(painterResource(R.drawable.ic_photo), "Save photo") }
@@ -256,12 +283,16 @@ private fun PrinterScreen(hub: Hub, settings: Settings, onFull: () -> Unit, onEd
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         when (val l = link) { is Link.Retrying -> Notice(l.reason, "Connection settings" to onEdit); is Link.Blocked -> Notice(l.reason, "Connection settings" to onEdit); else -> {} }
         UpdateCard(hub, settings)
+        val s = st; val panes = room().panes
+        if (s == null) { if (settings.showCamera) Box(Modifier.widthIn(max = 900.dp)) { CameraCard(hub, settings, onFull) }; return@Column }
+        @Composable fun Main() {
         if (settings.showCamera) CameraCard(hub, settings, onFull)
-        val s = st ?: return@Column
         if (link !is Link.Online) Text("Showing the last known values.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (s.errorCodes.isNotEmpty()) Notice("The printer reports code ${s.errorCodes.joinToString()}. Check its screen for details.")
         WatchCard(hub, settings, s)
         JobPanel(hub, settings, s, can, busy) { askStop = true }
+        }
+        @Composable fun Side() {
         Panel {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Temp("Nozzle", s.nozzle, s.nozzleTarget, Modifier.weight(1f), if (can) ({ heater = "nozzle" }) else null)
@@ -295,6 +326,11 @@ private fun PrinterScreen(hub: Hub, settings: Settings, onFull: () -> Unit, onEd
                 }
             }
         }
+        }
+        if (panes) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.weight(1.5f), verticalArrangement = Arrangement.spacedBy(12.dp)) { Main() }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) { Side() }
+        } else { Main(); Side() }
     }
     val s = st
     if (s != null) heater?.let { h -> HeaterDialog(h, if (h == "nozzle") s.nozzleTarget else s.bedTarget, s.jobActive, { heater = null }) { c ->

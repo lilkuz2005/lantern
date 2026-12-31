@@ -61,11 +61,14 @@ fun SettingsScreen(hub: Hub, s: Settings, onEdit: () -> Unit) {
     val setAlerts = rememberAlertsSetter(hub)
     val ring = MaterialTheme.colorScheme.onSurface
     var words by rememberSaveable { mutableStateOf(false) }
+    var shortcuts by remember { mutableStateOf(false) }
     if (words) { WordsScreen { words = false }; return }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    if (shortcuts) ShortcutsDialog { shortcuts = false }
+    Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
+    Column(Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Section("Colors") {
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                listOf("system" to "Match phone", "light" to "Light", "dark" to "Dark").forEachIndexed { i, (id, n) ->
+                listOf("system" to "Match device", "light" to "Light", "dark" to "Dark").forEachIndexed { i, (id, n) ->
                     SegmentedButton(s.mode == id, { hub.update { it.copy(mode = id) } }, SegmentedButtonDefaults.itemShape(i, 3), icon = {}) { Text(n, maxLines = 1) }
                 }
             }
@@ -130,6 +133,7 @@ fun SettingsScreen(hub: Hub, s: Settings, onEdit: () -> Unit) {
         Section("App") {
             ToggleRow("Lock controls", "Only look, don't touch. Hides pause, stop, heating, printing and deleting.", s.locked) { v -> hub.update { it.copy(locked = v) } }
             ToggleRow("Keep screen on", "While Lantern is open", s.keepOn) { v -> hub.update { it.copy(keepOn = v) } }
+            OutlinedButton({ shortcuts = true }) { Text("Keyboard, mouse and touch") }
         }
         Section("Printer") {
             Row(Modifier.fillMaxWidth()) {
@@ -155,6 +159,7 @@ fun SettingsScreen(hub: Hub, s: Settings, onEdit: () -> Unit) {
             OutlinedButton({ hub.updates.check(true) }, enabled = !u.checking) { Text(if (u.checking) "Checking" else "Check now") }
             u.result?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium) }
         }
+    }
     }
 }
 

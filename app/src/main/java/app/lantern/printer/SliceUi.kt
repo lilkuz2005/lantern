@@ -1,5 +1,6 @@
 package app.lantern.printer
 
+import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -16,9 +17,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -27,6 +30,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -39,30 +43,63 @@ fun SliceScreen(hub: Hub, settings: Settings, s: SliceState) {
     val up by hub.upload.collectAsStateWithLifecycle()
     var layer by remember(s.preview) { mutableIntStateOf((s.preview?.layers ?: 1) - 1) }
     BackHandler { if (s.laying) hub.laying(false) else when (s.step) { Step.Done -> hub.editSlice(); Step.Preparing -> hub.closeSlice(); else -> leaving = true } }
-    if (allSettings && s.step == Step.Ready) { SettingsScreen(hub, s.options) { allSettings = false }; return }
+    val panes = room().panes; var view by remember { mutableStateOf<PlateView?>(null) }
+    val plate = remember { movableContentOf<SliceState, Settings, Int> { x, set, l -> Box(Modifier.fillMaxSize()) { Plate(hub, set, x, l) { view = it } } } } // moved, not rebuilt, when the window changes shape
+    val ready = s.step == Step.Ready && s.busy == null
+    OnKeys(hub) { e -> val v = view; val i = s.item
+        when {
+            e.ctrl(KeyEvent.KEYCODE_D) && ready && i != null -> { hub.copies(i.copies + 1); true }
+            e.plain(KeyEvent.KEYCODE_FORWARD_DEL) && ready && i != null -> { if (s.items.size > 1) hub.removeItem(i.id) else hub.say("That's the only model. Close the plate instead."); true }
+            e.plain(KeyEvent.KEYCODE_R) && ready -> { hub.turn(2); true }
+            e.plain(KeyEvent.KEYCODE_M) && ready -> { hub.mirror(); true }
+            e.plain(KeyEvent.KEYCODE_A) && ready -> { hub.autoOrient(); true }
+            e.plain(KeyEvent.KEYCODE_L) && ready -> { hub.laying(!s.laying); true }
+            v == null -> false
+            e.plain(KeyEvent.KEYCODE_0) || e.plain(KeyEvent.KEYCODE_NUMPAD_0) -> { v.reset(); true }
+            e.plain(KeyEvent.KEYCODE_7) || e.plain(KeyEvent.KEYCODE_NUMPAD_7) -> { v.look(0f, 90f); true }
+            e.plain(KeyEvent.KEYCODE_1) || e.plain(KeyEvent.KEYCODE_NUMPAD_1) -> { v.look(0f, 0f); true }
+            !e.isCtrlPressed && e.keyCode in listOf(KeyEvent.KEYCODE_EQUALS, KeyEvent.KEYCODE_PLUS, KeyEvent.KEYCODE_NUMPAD_ADD) -> { v.zoom(.88f); true }
+            !e.isCtrlPressed && e.keyCode in listOf(KeyEvent.KEYCODE_MINUS, KeyEvent.KEYCODE_NUMPAD_SUBTRACT) -> { v.zoom(1.14f); true }
+            else -> false
+        }
+    }
+    // First, because Enter would otherwise press whichever button has the focus.
+    OnKeys(hub, first = true, on = s.step == Step.Ready) { e -> if (e.ctrl(KeyEvent.KEYCODE_ENTER) || e.ctrl(KeyEvent.KEYCODE_NUMPAD_ENTER)) { hub.startSlicing(); true } else false }
+    OnKeys(hub, first = true, on = s.step == Step.Done) { e ->
+        val by = when (e.keyCode) { KeyEvent.KEYCODE_DPAD_UP -> 1; KeyEvent.KEYCODE_DPAD_DOWN -> -1; else -> 0 }
+        if (by == 0 || e.isCtrlPressed || e.isAltPressed) false else { layer = (layer + by * if (e.isShiftPressed) 10 else 1).coerceIn(0, (s.preview?.layers ?: 1) - 1); true }
+    }
+    if (allSettings && s.step == Step.Ready && !panes) { SettingsScreen(hub, s.options) { allSettings = false }; return }
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         Row(Modifier.padding(start = 4.dp, end = 20.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton({ if (s.step == Step.Preparing) hub.closeSlice() else leaving = true }) { Icon(painterResource(R.drawable.ic_close), "Close plate") }
             Text(s.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Box(Modifier.fillMaxWidth().weight(1f)) {
+        @Composable fun Stage(m: Modifier) = Box(m) {
             if (s.items.isNotEmpty()) {
-                Plate(hub, settings, s, layer)
+                plate(s, settings, layer)
+                if (panes) Row(Modifier.align(Alignment.BottomStart).padding(start = 20.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("Reset view" to { view?.reset() }, "Top" to { view?.look(0f, 90f) }, "Front" to { view?.look(0f, 0f) }).forEach { (n, go) -> FilledTonalButton({ go() }, Modifier.height(48.dp)) { Text(n) } }
+                }
                 if (s.laying) Hint("Tap the side that should sit on the plate") { hub.laying(false) }
                 else s.busy?.let { Hint(it, if (s.adding) hub::cancelAdding else null) }
             } else Column(Modifier.align(Alignment.Center).padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) { CircularProgressIndicator(); Text(s.text) }
         }
-        when (s.step) {
+        @Composable fun Work(m: Modifier) = when (s.step) {
             Step.Preparing -> {}
-            Step.Ready -> Box(Modifier.weight(1.25f)) { Choices(hub, s) { allSettings = true } }
+            Step.Ready -> Box(m) { if (allSettings) SettingsScreen(hub, s.options) { allSettings = false } else Choices(hub, s) { allSettings = true } }
             Step.Slicing -> Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Slicing, ${s.progress}%", style = MaterialTheme.typography.titleMedium)
                 LinearProgressIndicator({ s.progress / 100f }, Modifier.fillMaxWidth(), drawStopIndicator = {})
                 Text("${s.text}. You can switch apps while this runs.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 OutlinedButton({ hub.editSlice() }, Modifier.fillMaxWidth().height(48.dp)) { Text("Cancel") }
             }
-            Step.Done -> Result(hub, settings, s, layer, up) { layer = it }
+            Step.Done -> Result(hub, settings, s, layer, up, if (panes) Modifier.fillMaxHeight() else Modifier.heightIn(max = 460.dp)) { layer = it }
         }
+        if (panes) Row(Modifier.weight(1f)) {
+            Stage(Modifier.weight(1f).fillMaxHeight())
+            if (s.step != Step.Preparing) { VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant); Box(Modifier.width(if (LocalConfiguration.current.screenWidthDp >= 1000) 440.dp else 360.dp).fillMaxHeight()) { Work(Modifier.fillMaxSize()) } }
+        } else { Stage(Modifier.fillMaxWidth().weight(1f)); Work(Modifier.weight(1.25f)) }
     }
     val zip by hub.zipPick.collectAsStateWithLifecycle(); zip?.let { ZipDialog(it, if (s.adding) hub::cancelAdding else hub::closeSlice) }
     if (leaving) AlertDialog({ leaving = false }, title = { Text(if (s.items.size > 1) "Close these models?" else "Close this model?") }, text = { Text("The plate and its settings won't be kept.") },
@@ -83,17 +120,35 @@ private fun look(s: SliceState, set: Settings): Look {
 }
 
 @Composable
-private fun BoxScope.Plate(hub: Hub, settings: Settings, s: SliceState, layer: Int) {
+private fun BoxScope.Plate(hub: Hub, settings: Settings, s: SliceState, layer: Int, onView: (PlateView) -> Unit) {
+    var menu by remember { mutableStateOf<Offset?>(null) }; var sizing by remember { mutableStateOf(false) }
+    val add = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(hub::offer) }; val free = s.step == Step.Ready && s.busy == null
+    OnKeys(hub, on = free) { e -> if (e.plain(KeyEvent.KEYCODE_S)) { sizing = true; true } else false }
     val c = MaterialTheme.colorScheme; val look = look(s, settings); var coloring by remember { mutableStateOf(false) }
     val back = c.surfaceContainerLow.toArgb(); val grid = c.outlineVariant.toArgb(); val accent = c.primary.toArgb()
-    AndroidView({ PlateView(it) }, Modifier.fillMaxSize().padding(horizontal = 12.dp)) { v ->
+    AndroidView({ PlateView(it).also(onView) }, Modifier.fillMaxSize().padding(horizontal = 12.dp)) { v ->
         v.colors(back, grid, accent, look)
         v.onPick = if (s.step == Step.Ready) hub::tapped else null
+        v.onMenu = if (free && !s.laying) { x, y -> menu = Offset(x, y) } else null
         val p = s.preview
         if (p != null) v.showPreview(p, layer)
         else v.showModels(s.items.map { i -> PlateView.Draw(i.mesh, i.matrix, i.shape.box, s.spots(i), s.items.size == 1 || i.id == s.item?.id, i.inks.map(s.inks::indexOf)) }, s.used.map { it.z to s.inks.indexOf(it.ink) }, s.towerBox)
     }
     FilledTonalIconButton({ coloring = true }, Modifier.align(Alignment.BottomEnd).padding(end = 20.dp, bottom = 8.dp).size(48.dp)) { Icon(painterResource(R.drawable.ic_palette), "View colors") }
+    menu?.let { at -> val i = s.item
+        Box(Modifier.padding(start = 12.dp).offset { IntOffset(at.x.roundToInt(), at.y.roundToInt()) }) {
+            DropdownMenu(free && i != null, { menu = null }, shape = RoundedCornerShape(12.dp), containerColor = MaterialTheme.colorScheme.surfaceContainerHighest) {
+                @Composable fun Do(name: String, on: Boolean = true, go: () -> Unit) = DropdownMenuItem({ Text(name) }, { menu = null; go() }, enabled = on)
+                if (i != null) {
+                    Text(i.name, Modifier.padding(horizontal = 12.dp, vertical = 8.dp).widthIn(max = 240.dp), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Do("Change size") { sizing = true }; Do("Add a copy", s.items.sumOf { it.copies } < 60) { hub.copies(i.copies + 1) }; Do("Auto orient") { hub.autoOrient() }; Do("Lay on a side") { hub.laying(true) }
+                    Do("Spin a quarter turn") { hub.turn(2) }; Do("Mirror") { hub.mirror() }; HorizontalDivider()
+                    Do("Add another model") { add.launch(arrayOf("*/*")) }; if (s.items.size > 1) Do("Remove") { hub.removeItem(i.id) }
+                }
+            }
+        }
+    }
+    if (sizing) s.item?.let { SizeDialog(it, hub) { sizing = false } }
     if (coloring) ViewColors(hub, settings, s.inks.size > 1) { coloring = false }
 }
 
@@ -351,12 +406,13 @@ private fun SavedDialog(hub: Hub, o: SliceOptions, onClose: () -> Unit) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Result(hub: Hub, settings: Settings, s: SliceState, layer: Int, up: Upload?, onLayer: (Int) -> Unit) {
+private fun Result(hub: Hub, settings: Settings, s: SliceState, layer: Int, up: Upload?, size: Modifier, onLayer: (Int) -> Unit) {
     val p = s.preview!!; val last = p.layers - 1; val look = look(s, settings); var changing by remember { mutableStateOf(false) }; var where by remember { mutableStateOf(false) }
     val st by hub.client.status.collectAsStateWithLifecycle(); val link by hub.client.link.collectAsStateWithLifecycle()
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { it?.let(hub::saveSliced) }
     if (changing) ChangeDialog(hub, s, p.heights[layer.coerceIn(0, last)]) { changing = false }
-    Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    OnKeys(hub) { e -> if (e.ctrl(KeyEvent.KEYCODE_S)) { save.launch(safeName(s.fileName)); true } else false }
+    Column(size.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Layer ${layer + 1} of ${last + 1}, %.1f mm".format(p.heights[layer.coerceIn(0, last)]), Modifier.weight(1f), fontWeight = FontWeight.Medium)

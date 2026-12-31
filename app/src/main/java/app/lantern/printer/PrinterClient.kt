@@ -158,7 +158,7 @@ class PrinterClient(private val log: (String) -> Unit, private val ports: Ports 
                 s.mqtt.subscribe(arrayOf("$base/$requestId/register_response", "${s.base}/api_response", "$base/api_status"), IntArray(3)).waitForCompletion(8000)
                 publish(s.mqtt, "$base/api_register", JSONObject().put("client_id", clientId).put("request_id", requestId))
             }
-            _link.value = Link.Connecting("Registering this phone")
+            _link.value = Link.Connecting("Registering this device")
             when (val answer = withTimeoutOrNull(8000) { registered.await() }) {
                 null -> { _serial.value = ""; throw IOException("The printer didn't answer the registration request. If you typed a serial number, check it.") }
                 "ok", "already registered" -> log("Registered")
@@ -272,8 +272,9 @@ class PrinterClient(private val log: (String) -> Unit, private val ports: Ports 
     }
 
     /** True once the file is really gone from the list; an "ok" reply alone isn't proof. */
+    suspend fun remove(storage: String, file: String) { command(1047, JSONObject().put("storage_media", storage).put("file_path", JSONArray().put(file))) }
     suspend fun delete(storage: String, file: String): Boolean {
-        command(1047, JSONObject().put("storage_media", storage).put("file_path", JSONArray().put(file)))
+        remove(storage, file)
         return listFiles(storage).none { it.name == file }
     }
 
@@ -326,7 +327,10 @@ class PrinterClient(private val log: (String) -> Unit, private val ports: Ports 
         return all.values.toList()
     }
 
-    suspend fun disk(storage: String): Disk? = Parse.disk(request(DISK, JSONObject().put("storage_media", storage)))
+    suspend fun disk(storage: String): Disk? {
+        val r = request(DISK, JSONObject().put("storage_media", storage))
+        return Parse.disk(r) ?: null.also { log("Free space ($storage): didn't understand ${r.toString().take(300)}") }
+    }
 
     /** Base64 PNG, or null if the file has no preview. */
     suspend fun thumbnail(storage: String, file: String): String? =
@@ -413,7 +417,7 @@ class PrinterClient(private val log: (String) -> Unit, private val ports: Ports 
         e is UnknownHostException -> "That address isn't valid."
         e is MqttException && e.cause is ConnectException || e is MqttException && e.reasonCode.toInt() == 32103 ->
             "Can't reach the printer. Check that it's on, LAN Only mode is enabled, and the IP address hasn't changed."
-        e is MqttException -> "Can't reach the printer. Check that your phone is on the same Wi-Fi and any VPN is off."
+        e is MqttException -> "Can't reach the printer. Check that you're on the same Wi-Fi. If you use a VPN, it has to let you reach your home network."
         else -> e.message ?: "Connection lost."
     }
 }

@@ -6,14 +6,17 @@ import android.graphics.Color
 import android.opengl.GLES20.*
 import android.opengl.GLSurfaceView
 import android.opengl.Matrix
+import android.view.InputDevice
+import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.ViewConfiguration
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 import kotlin.math.*
 
-/** The build plate with either the model or the sliced layers on it. One finger turns, two fingers zoom and move. */
+/** The build plate with either the model or the sliced layers on it. One finger or the left button turns, two fingers or the right button move, pinching or the wheel zooms. */
 @SuppressLint("ViewConstructor")
 class PlateView(ctx: Context) : GLSurfaceView(ctx), GLSurfaceView.Renderer {
     private var draws: List<Draw> = emptyList(); private val buffers = HashMap<Mesh, Int>(); private var preview: Preview? = null
@@ -21,6 +24,8 @@ class PlateView(ctx: Context) : GLSurfaceView(ctx), GLSurfaceView.Renderer {
     private val one = FloatArray(16)
     /** When set, a tap on the plate reports the line of sight (from, direction) instead of only turning the view. */
     var onPick: ((FloatArray, FloatArray) -> Unit)? = null
+    /** A right click or long press, in pixels from the corner. [onPick] has already been told about the spot. */
+    var onMenu: ((Float, Float) -> Unit)? = null
     private var layer = Int.MAX_VALUE; private var tall = 60f; private var seen = 0f
     private var back = floatArrayOf(.1f, .1f, .1f); private var line = floatArrayOf(.3f, .35f, .4f); private var accent = floatArrayOf(1f, .7f, .3f); private var parts = FloatArray(96); private var bands: List<Pair<Float, Int>> = emptyList(); private var tower: FloatArray? = null
     @Volatile private var yaw = -35f; @Volatile private var pitch = 28f; @Volatile private var dist = 420f; @Volatile private var panX = 0f; @Volatile private var panY = 0f
@@ -120,28 +125,49 @@ class PlateView(ctx: Context) : GLSurfaceView(ctx), GLSurfaceView.Renderer {
         }
     }
 
-    private fun pick(x: Float, y: Float) = queueEvent {
+    private fun pick(x: Float, y: Float, then: (() -> Unit)? = null) = queueEvent {
         val inv = FloatArray(16); if (!Matrix.invertM(inv, 0, pv, 0)) return@queueEvent
         fun at(depth: Float): FloatArray { val o = FloatArray(4); Matrix.multiplyMV(o, 0, inv, 0, floatArrayOf(2 * x / width - 1, 1 - 2 * y / height, depth, 1f), 0); return FloatArray(3) { o[it] / o[3] } }
         val a = at(-1f); val b = at(1f); val d = FloatArray(3) { b[it] - a[it] }; val l = sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2])
-        post { onPick?.invoke(a, FloatArray(3) { d[it] / l }) }
+        post { onPick?.invoke(a, FloatArray(3) { d[it] / l }); then?.invoke() }
     }
+    fun look(toYaw: Float, toPitch: Float) { yaw = toYaw; pitch = toPitch; panX = 0f; panY = 0f; requestRender() }
+    fun reset() { look(-35f, 28f); queueEvent { if (seen > 0) { dist = (seen * 3f).coerceIn(60f, 800f); requestRender() } } }
+    /** Zooms while whatever is at x, y (pixels from the middle) stays where it is. */
+    fun zoom(by: Float, x: Float = 0f, y: Float = 0f) {
+        val old = dist; val new = (old * by).coerceIn(40f, 900f); val k = (new - old) * .65f / (height.coerceAtLeast(1) * min(aspect, 1f))
+        dist = new; panX = (panX + x * k).coerceIn(-250f, 250f); panY = (panY - y * k).coerceIn(-250f, 250f); requestRender()
+    }
+    override fun onGenericMotionEvent(e: MotionEvent): Boolean {
+        if (e.actionMasked != MotionEvent.ACTION_SCROLL || !e.isFromSource(InputDevice.SOURCE_CLASS_POINTER)) return super.onGenericMotionEvent(e)
+        zoom(.88f.pow(e.getAxisValue(MotionEvent.AXIS_VSCROLL).coerceIn(-4f, 4f)), e.x - width / 2f, e.y - height / 2f); return true
+    }
+    private val held = Runnable { if (tap && fingers == 1 && onMenu != null) { tap = false; menuAt(downX, downY); performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS) } }
+    private fun menuAt(x: Float, y: Float) = pick(x, y) { onMenu?.invoke(x, y) }
+    private var moving = false; private var right = false
     private var downX = 0f; private var downY = 0f; private var tap = false
     private var lx = 0f; private var ly = 0f; private var span = 0f; private var fingers = 0
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
         parent.requestDisallowInterceptTouchEvent(true)
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> { downX = e.x; downY = e.y; tap = true }
-            MotionEvent.ACTION_POINTER_DOWN -> tap = false
+            MotionEvent.ACTION_DOWN -> {
+                downX = e.x; downY = e.y; tap = true
+                val mouse = e.isFromSource(InputDevice.SOURCE_MOUSE); right = mouse && e.buttonState and MotionEvent.BUTTON_SECONDARY != 0
+                moving = right || (mouse && (e.buttonState and MotionEvent.BUTTON_TERTIARY != 0 || e.metaState and KeyEvent.META_SHIFT_ON != 0))
+                if (!mouse) postDelayed(held, ViewConfiguration.getLongPressTimeout().toLong())
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> { tap = false; moving = false }
+            MotionEvent.ACTION_CANCEL -> tap = false
             MotionEvent.ACTION_MOVE -> if (hypot(e.x - downX, e.y - downY) > 20) tap = false
-            MotionEvent.ACTION_UP -> if (tap && onPick != null) pick(e.x, e.y)
+            MotionEvent.ACTION_UP -> if (tap && right) { if (onMenu != null) menuAt(e.x, e.y) } else if (tap && onPick != null) pick(e.x, e.y)
         }
+        if (!tap || e.actionMasked == MotionEvent.ACTION_UP) removeCallbacks(held)
         val n = e.pointerCount - if (e.actionMasked == MotionEvent.ACTION_POINTER_UP) 1 else 0
         val x = if (e.pointerCount > 1) (e.getX(0) + e.getX(1)) / 2 else e.x; val y = if (e.pointerCount > 1) (e.getY(0) + e.getY(1)) / 2 else e.y
         val s = if (e.pointerCount > 1) hypot(e.getX(0) - e.getX(1), e.getY(0) - e.getY(1)) else 0f
         if (e.actionMasked == MotionEvent.ACTION_MOVE && n == fingers) {
-            if (n == 1) { yaw += (x - lx) * .35f; pitch = (pitch + (y - ly) * .3f).coerceIn(-90f, 90f) }
+            if (n == 1 && !moving) { yaw += (x - lx) * .35f; pitch = (pitch + (y - ly) * .3f).coerceIn(-90f, 90f) }
             else { if (span > 10 && s > 10) dist = (dist * span / s).coerceIn(40f, 900f); val k = dist / height * .75f; panX = (panX + (x - lx) * k).coerceIn(-250f, 250f); panY = (panY - (y - ly) * k).coerceIn(-250f, 250f) }
             requestRender()
         }

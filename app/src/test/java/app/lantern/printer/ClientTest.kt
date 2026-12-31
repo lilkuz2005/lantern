@@ -82,6 +82,8 @@ class ClientTest {
         try { uploadGcode("127.0.0.1", 20080, "nope", "x.gcode", f) {}; fail() } catch (e: java.io.IOException) { assertTrue(e.message!!.contains("access code")) }
         val h = c.history(); assertEquals(listOf("c", "b", "a"), h.map { it.id }); assertEquals(7440, h[2].seconds)
         val out = java.io.ByteArrayOutputStream(); downloadFile("127.0.0.1", 20080, "Ab3dEf", h[2].videoUrl, out); assertEquals(300005, out.size())
+        out.reset(); downloadFile("127.0.0.1", 20080, "Ab3dEf", "Part 001.gcode", out); assertEquals(900000, out.size())
+        repeat(5) { c.remove("local", "Part 00$it.gcode") }; assertEquals(129, c.listFiles("local").size)
         c.renderTimelapse(h[0].videoUrl)
     }
     @Test fun damagedUploadIsReported() { val p = mock("corrupt"); try { runBlocking {

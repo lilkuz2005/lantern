@@ -186,7 +186,16 @@ object Parse {
         }.sortedByDescending { it.begin }
     }
 
-    fun disk(r: JSONObject): Disk? = r.optLong("total_bytes").takeIf { it > 0 }?.let { Disk(it, r.optLong("used_bytes")) }
+    /** Firmware versions may name these differently, so the total is matched loosely and either used or free is enough. Anything unclear gives null, never a guess. */
+    fun disk(r: JSONObject): Disk? {
+        val n = LinkedHashMap<String, Long>()
+        fun walk(o: JSONObject, deep: Boolean) { for (k in o.keys()) when (val v = o.opt(k)) { is JSONObject -> if (deep) walk(v, false); is Number -> n.putIfAbsent(k.lowercase(), v.toLong()); is String -> v.toLongOrNull()?.let { n.putIfAbsent(k.lowercase(), it) } } }
+        walk(r, true)
+        fun find(vararg words: String) = n.entries.firstOrNull { e -> words.any { it in e.key } }?.value
+        val total = find("total")?.takeIf { it >= 1L shl 26 } ?: return null // smaller than 64 MB means it isn't counted in bytes
+        val free = find("free", "avail", "remain") ?: find("used")?.let { total - it } ?: return null
+        return if (free in 0..total) Disk(total, total - free) else null
+    }
 }
 
 /** The printer's own countdown. It can reach zero with layers still to go, and also says zero while it warms up. */

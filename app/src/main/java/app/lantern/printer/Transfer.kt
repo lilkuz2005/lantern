@@ -87,7 +87,7 @@ suspend fun downloadFile(host: String, port: Int, code: String, path: String, ou
     try {
         if (c.responseCode != 200) throw IOException("The printer couldn't send that file.")
         c.inputStream.use { i -> val b = ByteArray(1 shl 16); while (true) { ensureActive(); val n = i.read(b); if (n < 0) break; out.write(b, 0, n) } }
-    } catch (e: SocketTimeoutException) { throw IOException("That video is no longer on the printer, or the printer is busy printing.") } finally { c.disconnect() }
+    } catch (e: SocketTimeoutException) { throw IOException("That file is no longer on the printer, or the printer is busy printing.") } finally { c.disconnect() }
 }
 
 /** Printer-safe file name that keeps the .gcode ending. */

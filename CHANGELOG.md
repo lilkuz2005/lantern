@@ -1,5 +1,19 @@
 # Change log
 
+## 0.8.0 (December 30, 2026)
+
+**New**
+- Desktop and tablet layout. In a wide window the plate sits next to the settings, the menu moves to the side, and files show in columns. It works in Android's desktop mode on a monitor or TV, on tablets, and on a phone held sideways.
+- Mouse and keyboard: drag to turn or move the plate, wheel to zoom, right-click a model for its menu, and shortcuts for most slicer actions. Press F1 for the list, or find it in Settings.
+- Long-press a model for the same menu on a touch screen.
+- Drag a model in from another window. This hasn't been tried on a real device yet.
+- Files show their size and the total. Select several and delete them together. Deleting every file asks twice.
+- Save a copy of a file from the printer to your phone, or to a USB drive plugged into it.
+
+**Fixed**
+- When the printer's free space can't be read, Lantern now says so instead of showing nothing.
+- The connection help no longer says to turn off every VPN. One that reaches your home network is fine.
+
 ## 0.7.1 (December 29, 2026)
 
 **New**
