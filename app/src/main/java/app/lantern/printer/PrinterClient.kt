@@ -2,6 +2,8 @@ package app.lantern.printer
 
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -197,9 +199,12 @@ class PrinterClient(private val log: (String) -> Unit, private val ports: Ports 
     // Some firmware leaves total_layer out of the status, so it is read once from the file's details.
     private val layerCounts = ConcurrentHashMap<String, Int>()
 
+    /** Kept apart from [status], because it changes with every message. */
+    val motion = MutableSharedFlow<Motion>(extraBufferCapacity = 16, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     private fun emitStatus(full: JSONObject) {
         val s = Parse.status(full)
         _status.value = if (s.totalLayers == null) s.copy(totalLayers = layerCounts[s.fileName]?.takeIf { it > 0 }) else s
+        motion.tryEmit(Parse.motion(full, System.currentTimeMillis()))
     }
 
     private suspend fun fillLayers() {

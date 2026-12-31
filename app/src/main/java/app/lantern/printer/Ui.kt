@@ -416,6 +416,7 @@ private fun JobPanel(hub: Hub, settings: Settings, s: PrinterStatus, can: Boolea
             }
         }
     }
+    if (settings.stats) StatsBlock(hub)
     AlertsPrompt(hub, settings)
 }
 

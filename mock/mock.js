@@ -16,7 +16,7 @@ const keys=(p,...k)=>Object.keys(p).sort().join()===k.sort().join();
 const full=()=>({error_code:0,machine_status:{status:S.st,sub_status:S.sub,exception_status:[],progress:S.file?45:0},
  print_status:{filename:S.file,uuid:'u',current_layer:layer,print_duration:1980,remaining_time_sec:2460},
  extruder:{temperature:219.8,target:S.noz},heater_bed:{temperature:59.7,target:S.bed},ztemperature_sensor:{temperature:33.1},
- fans:{fan:{speed:S.fan},aux_fan:{speed:S.aux_fan},box_fan:{speed:S.box_fan}},led:{status:S.led},gcode_move:{x:1,y:2,z:3,speed_mode:S.mode}});
+ fans:{fan:{speed:S.fan},aux_fan:{speed:S.aux_fan},box_fan:{speed:S.box_fan}},led:{status:S.led},gcode_move_inf:{x:1,y:2,z:22.4,e:S.e||0,speed:S.v||9019,speed_mode:S.mode}});
 const names=['Benchy_PLA_0.2','Phone stand v3','Cable clip x12','Calibration cube'];
 let files=names.map((n,i)=>({filename:n+'.gcode',size:4e6*(i+1),layer:240-i*30,print_time:4440+i*1500,total_filament_used:12.4+i*9,type:'file',color_map:[{t:0,color:'#FF9628',name:'PLA'}].concat(i==1?[{t:1,color:'#2850DF',name:'PLA'}]:[])}));
 for(let i=0;i<130;i++)files.push({filename:`Part ${String(i).padStart(3,'0')}.gcode`,size:9e5,type:'file'});
@@ -67,3 +67,5 @@ let cams=0;http.createServer((q,s)=>{if(cams>=1){console.log('CAM second connect
 console.log('mock up',MODE);
 // kill -USR2 finishes the current print, for checking alerts.
 process.on('SIGUSR2',()=>{S.sub=2077;push();setTimeout(()=>{S.st=1;S.sub=0;S.file='';push()},3000)});
+
+if(process.env.MOVE)setInterval(()=>{if(S.sub===2075){const t=Date.now()/1000;S.e=(S.e||0)+3.2+1.6*Math.sin(t/11)+Math.random();S.v=[3000,9000,12000,18000,30000][Math.floor(Math.random()*5)];push()}},1000);

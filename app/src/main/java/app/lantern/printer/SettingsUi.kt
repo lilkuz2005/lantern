@@ -132,6 +132,7 @@ fun SettingsScreen(hub: Hub, s: Settings, onEdit: () -> Unit) {
         }
         Section("App") {
             ToggleRow("Lock controls", "Only look, don't touch. Hides pause, stop, heating, printing and deleting.", s.locked) { v -> hub.update { it.copy(locked = v) } }
+            ToggleRow("Live print stats", "Speed, flow and height while printing", s.stats) { v -> hub.update { it.copy(stats = v) } }
             ToggleRow("Keep screen on", "While Lantern is open", s.keepOn) { v -> hub.update { it.copy(keepOn = v) } }
             OutlinedButton({ shortcuts = true }) { Text("Keyboard, mouse and touch") }
         }

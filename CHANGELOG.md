@@ -1,5 +1,10 @@
 # Change log
 
+## 0.8.1 (December 31, 2026)
+
+**New**
+- Live stats while printing: head speed, height, extrusion speed and flow, with a graph of the last 3 minutes. The printer doesn't report extrusion speed or flow, so Lantern works them out from how much 1.75 mm filament was fed over the last 15 seconds. You can turn this off in Settings.
+
 ## 0.8.0 (December 30, 2026)
 
 **New**

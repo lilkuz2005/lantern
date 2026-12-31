@@ -150,6 +150,8 @@ class Hub(private val app: Application) {
         }
     }.stateIn(scope, SharingStarted.WhileSubscribed(1000), Cam.Loading)
 
+    /** What the head is doing, only while something is really printing. */
+    val stats = MutableStateFlow<LiveStats?>(null)
     val watch = Watch(app, this, scope)
     val updates = Updates(app.getSharedPreferences("updates", Context.MODE_PRIVATE), scope, ::note)
 
@@ -177,6 +179,12 @@ class Hub(private val app: Application) {
                 maybeMonitor()
             }
         }
+    }
+
+    init {
+        val meter = FlowMeter()
+        scope.launch { client.motion.collect { m -> if (client.status.value?.phase == Phase.Active) stats.value = meter.add(m) else if (stats.value != null) { meter.clear(); stats.value = null } } }
+        scope.launch { client.link.collect { if (it !is Link.Online) stats.value = null } }
     }
 
     private fun load(): PrinterConfig? {

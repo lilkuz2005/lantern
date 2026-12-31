@@ -18,6 +18,14 @@ Lantern is a personal project. It isn't made by or affiliated with Elegoo.
 
 <img src="docs/alert.png" alt="Print finished notification" width="560">
 
+### Live print stats
+
+New in 0.8.1: see how fast the head is moving, how high the print is, and how much plastic is coming out, with a graph of the last 3 minutes.
+
+<img src="docs/stats.png" alt="Live stats during a real print: 30 mm/s head speed, 6.6 mm height, 4.9 cubic millimeters per second flow, and a graph" width="420">
+
+Flow is worked out from the filament the printer feeds, so it can't tell if the nozzle is clogged. Turn it off with Settings > Live print stats.
+
 ### Desktop mode and tablets
 
 New in 0.8.0: Lantern fills a big screen. Connect a phone that has Android desktop mode to a monitor or TV, or use a tablet, and the plate sits next to the settings.
@@ -64,6 +72,7 @@ All three were sliced on the phone:
 ## What it does
 
 - Live camera, temperatures, fans, speed, pause and stop
+- Live head speed, height, extrusion speed and flow while printing
 - Alerts with a camera picture when a print finishes, pauses or needs attention
 - Spaghetti detection that runs on your phone (test)
 - A notice when a new version of Lantern is out

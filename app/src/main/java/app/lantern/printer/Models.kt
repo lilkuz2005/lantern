@@ -100,6 +100,9 @@ object Parse {
         )
     }
 
+    /** The speed arrives in mm per minute. */
+    fun motion(r: JSONObject, at: Long): Motion { val g = r.obj("gcode_move_inf", "gcode_move"); return Motion(at, g.dbl("speed")?.takeIf { it >= 0 }?.div(60), g.dbl("e") ?: g.dbl("extruder"), g.dbl("z")) }
+
     fun phase(code: Int, sub: Int, file: String): Phase = when {
         code == 2 && sub == 2077 -> Phase.Finished
         code == 2 && sub == 2504 -> Phase.Stopped

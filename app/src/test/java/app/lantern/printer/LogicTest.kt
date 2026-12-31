@@ -66,6 +66,27 @@ class LogicTest {
         assertFalse(Disk(488 * mb, mb / 2).holds(156 * mb)) // what a real CC2 said
         assertTrue(Disk(8192 * mb, 900 * mb).holds(156 * mb)); assertTrue(Disk(488 * mb, 0).holds(0))
     }
+    @Test fun readsMotionInMillimetersPerSecond() {
+        val m = Parse.motion(org.json.JSONObject("""{"gcode_move_inf":{"x":1,"z":12.4,"e":138.87,"speed":9019,"speed_mode":1}}"""), 5)
+        assertEquals(150.3, m.speed!!, .1); assertEquals(138.87, m.e!!, 1e-6); assertEquals(12.4, m.z!!, 1e-6)
+        assertEquals(Motion(5, null, null, null), Parse.motion(org.json.JSONObject("{}"), 5))
+    }
+    @Test fun flowIsAveragedAndSurvivesResets() {
+        val f = FlowMeter(); fun at(s: Int, e: Double) = f.add(Motion(s * 1000L + 1, 150.0, e, 1.0))
+        assertNull(at(0, 1000.0).filament)
+        for (s in 1..30) at(s, 1000.0 + 4 * s - if (s % 3 == 0) .8 else 0.0) // steady 4 mm/s with little pull-backs
+        assertEquals(4.0, at(31, 1124.0).filament!!, .1); assertEquals(9.62, at(32, 1128.0).flow!!, .2)
+        for (s in 33..60) assertTrue(at(s, 4.0 * (s - 33)).filament!! in 3.4..4.1) // back to zero: no spike, no negative
+        for (s in 61..80) at(s, 108.0)
+        assertEquals(0.0, at(81, 108.0).filament!!, 1e-9) // still
+        assertNull(at(200, 500.0).filament) // a long gap starts over
+        for (s in 201..900) at(s, 500.0 + s); assertEquals(FlowMeter.POINTS, at(901, 1401.0).trail.size)
+    }
+    @Test fun flowIsRightOnTinyLayers() {
+        // A small part: a new layer every 4 seconds, each starting again from zero. This used to read 0.
+        val f = FlowMeter()
+        for (s in 0..60) { val r = f.add(Motion(s * 1000L + 1, 100.0, 3.0 * (s % 4) + .5, 1.0)).filament; if (s > 6) assertEquals("second $s", 3.0, r!!, .05) }
+    }
     @Test fun emptyingTheListIsNoticed() {
         val all = listOf("a", "b", "c")
         assertTrue(emptiesAll(setOf("a", "b", "c"), all, null)); assertTrue(emptiesAll(setOf("a", "b"), all, "c"))
