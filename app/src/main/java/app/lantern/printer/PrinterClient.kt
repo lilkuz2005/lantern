@@ -329,7 +329,8 @@ class PrinterClient(private val log: (String) -> Unit, private val ports: Ports 
 
     suspend fun disk(storage: String): Disk? {
         val r = request(DISK, JSONObject().put("storage_media", storage))
-        return Parse.disk(r) ?: null.also { log("Free space ($storage): didn't understand ${r.toString().take(300)}") }
+        log("Free space ($storage): ${r.toString().take(300)}") // kept in the problem report until every firmware's answer is understood
+        return Parse.disk(r)
     }
 
     /** Base64 PNG, or null if the file has no preview. */

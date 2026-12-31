@@ -47,7 +47,10 @@ data class PrintFile(val name: String, val size: Long, val layers: Int?, val pri
 data class PastPrint(val id: String, val name: String, val begin: Long, val end: Long, val result: Int, val videoState: Int, val videoUrl: String) {
     val seconds get() = (end - begin).takeIf { begin > 0 && it in 1..2_000_000 }?.toInt()
 }
-data class Disk(val total: Long, val used: Long)
+data class Disk(val total: Long, val used: Long) {
+    /** A Centauri Carbon 2 has answered with a small, nearly empty disk while its files took far more. That's some other part of its memory, not where prints go. */
+    fun holds(files: Long) = used + used / 20 >= files
+}
 
 /** Turns the printer's JSON into the models above. Field names vary by firmware, so both spellings are read. */
 object Parse {

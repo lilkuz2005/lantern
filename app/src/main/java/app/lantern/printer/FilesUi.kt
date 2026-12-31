@@ -79,7 +79,7 @@ fun FilesScreen(hub: Hub, settings: Settings) {
                 Spacer(Modifier.weight(1f))
                 IconButton({ hub.loadFiles() }, enabled = online && !f.loading) { Icon(painterResource(R.drawable.ic_refresh), "Refresh files") }
             }
-            Text(f.disk?.let { "${bytes(it.total - it.used)} free of ${bytes(it.total)}" } ?: if (f.noDisk) "This printer didn't share its free space" else if (f.loading) "Checking free space" else "", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(f.disk?.let { "${bytes(it.total - it.used)} free of ${bytes(it.total)}" } ?: if (f.noDisk) "Free space isn't available from this printer" else if (f.loading) "Checking free space" else "", color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (!list.isNullOrEmpty()) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("${list.size} ${if (list.size == 1) "file uses" else "files use"} ${bytes(list.sumOf { it.size })}", Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (!settings.locked && chosen == null) TextButton({ chosen = emptySet() }, enabled = online && "delete" !in busy) { Text("Select") }

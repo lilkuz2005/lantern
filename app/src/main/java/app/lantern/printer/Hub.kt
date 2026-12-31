@@ -292,7 +292,8 @@ class Hub(private val app: Application) {
             try {
                 val list = client.listFiles(storage)
                 _files.update { it.copy(loading = false, files = list) }
-                val d = try { client.disk(storage) } catch (e: CancellationException) { throw e } catch (e: Exception) { note("Free space ($storage): ${e.message}"); null }
+                val d = try { client.disk(storage) } catch (e: CancellationException) { throw e } catch (e: Exception) { note("Free space ($storage): ${e.message}"); null }?.takeIf { it.holds(list.sumOf { f -> f.size }) }
+                note("Files ($storage): ${list.size}, dates ${list.minOfOrNull { it.created }} to ${list.maxOfOrNull { it.created }}")
                 _files.update { it.copy(disk = d, noDisk = d == null) }
             } catch (e: CancellationException) { throw e } catch (e: Exception) {
                 note("File list ($storage): ${e.message}")

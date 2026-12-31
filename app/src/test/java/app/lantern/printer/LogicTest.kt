@@ -61,6 +61,11 @@ class LogicTest {
         assertEquals(Disk(1000000000, 400000000), d("""{"total":"1000000000","used":"400000000"}"""))
         for (j in listOf("{}", """{"total_bytes":1000000000}""", """{"total":7400,"used":100}""", """{"total_bytes":1000000000,"free_bytes":2000000000}""")) assertNull(j, d(j))
     }
+    @Test fun impossibleFreeSpaceIsNotShown() {
+        val mb = 1L shl 20
+        assertFalse(Disk(488 * mb, mb / 2).holds(156 * mb)) // what a real CC2 said
+        assertTrue(Disk(8192 * mb, 900 * mb).holds(156 * mb)); assertTrue(Disk(488 * mb, 0).holds(0))
+    }
     @Test fun emptyingTheListIsNoticed() {
         val all = listOf("a", "b", "c")
         assertTrue(emptiesAll(setOf("a", "b", "c"), all, null)); assertTrue(emptiesAll(setOf("a", "b"), all, "c"))
