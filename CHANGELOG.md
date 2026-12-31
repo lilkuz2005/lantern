@@ -11,7 +11,7 @@
 - Save a copy of a file from the printer to your phone, or to a USB drive plugged into it.
 
 **Fixed**
-- When the printer's free space can't be read, Lantern now says so instead of showing nothing.
+- When the printer's free space can't be read, or the number it gives can't be right, Lantern now says so.
 - The connection help no longer says to turn off every VPN. One that reaches your home network is fine.
 
 ## 0.7.1 (December 29, 2026)
