@@ -2,6 +2,8 @@
 
 An Android app for the **Elegoo Centauri Carbon 2** in LAN Only mode. Watch and control your prints, and slice models right on your phone, a tablet, or a big screen in desktop mode. No account and no cloud.
 
+**Made for the Centauri Carbon 2 only.** Other printers, including the first Centauri Carbon, aren't supported, and there are no plans to add them.
+
 Lantern is a personal project. It isn't made by or affiliated with Elegoo.
 
 | Live camera and controls | Slice on your phone | Supports and brim |
