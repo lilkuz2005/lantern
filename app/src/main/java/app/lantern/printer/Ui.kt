@@ -64,7 +64,7 @@ fun LanternApp(hub: Hub) {
         val openFile by hub.openFile.collectAsStateWithLifecycle()
         var editing by rememberSaveable { mutableStateOf(false) }
         var full by rememberSaveable { mutableStateOf(false) }
-        var tab by rememberSaveable { mutableIntStateOf(0) }
+        var tab by rememberSaveable { mutableIntStateOf(0) }; var spools by rememberSaveable { mutableStateOf(false) }; var layers by rememberSaveable { mutableStateOf(false) }
         val slice by hub.slice.collectAsStateWithLifecycle()
         val snack = remember { SnackbarHostState() }
         LaunchedEffect(openFile) { if (openFile != null) tab = 1 }
@@ -73,11 +73,11 @@ fun LanternApp(hub: Hub) {
         val room = room(); var help by remember { mutableStateOf(false) }; var over by remember { mutableStateOf(false) }
         val up by hub.upload.collectAsStateWithLifecycle()
         val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(hub::offer) }
-        fun canOpen() = config != null && !editing && !settings.locked && up == null && (slice == null || slice!!.step == Step.Ready && slice!!.busy == null)
+        fun canOpen() = config != null && !editing && !settings.locked && up == null && !spools && !layers && (slice == null || slice!!.step == Step.Ready && slice!!.busy == null)
         OnKeys(hub) { e -> when {
             e.plain(KeyEvent.KEYCODE_F1) -> { help = true; true }
             e.ctrl(KeyEvent.KEYCODE_O) && canOpen() -> { full = false; open.launch(arrayOf("*/*")); true }
-            e.keyCode in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_4 && e.ctrl(e.keyCode) && config != null && !editing && slice == null -> { full = false; tab = e.keyCode - KeyEvent.KEYCODE_1; true }
+            e.keyCode in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_4 && e.ctrl(e.keyCode) && config != null && !editing && slice == null && !spools && !layers -> { full = false; tab = e.keyCode - KeyEvent.KEYCODE_1; true }
             else -> false
         } }
         if (help) ShortcutsDialog { help = false }
@@ -86,6 +86,8 @@ fun LanternApp(hub: Hub) {
                 config == null || editing -> SetupScreen(config, onCancel = { editing = false }) { hub.save(it); editing = false; tab = 0 }
                 full -> Box { FullCamera(hub, settings) { full = false }; SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).safeDrawingPadding()) }
                 slice != null -> Box { SliceScreen(hub, settings, slice!!); SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).safeDrawingPadding()) }
+                layers -> Box { LayersScreen(hub, settings) { layers = false }; SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).safeDrawingPadding()) }
+                spools -> Box { SpoolsScreen(hub) { spools = false }; SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).safeDrawingPadding()) }
                 else -> Scaffold(
                     containerColor = MaterialTheme.colorScheme.background,
                     snackbarHost = { SnackbarHost(snack) },
@@ -107,9 +109,9 @@ fun LanternApp(hub: Hub) {
                         UploadBar(hub)
                         Box(Modifier.weight(1f)) {
                             when (tab) {
-                                0 -> PrinterScreen(hub, settings, { full = true }) { editing = true }
+                                0 -> PrinterScreen(hub, settings, { full = true }, { spools = true }, { layers = true }) { editing = true }
                                 1 -> FilesScreen(hub, settings)
-                                2 -> HistoryScreen(hub, settings)
+                                2 -> HistoryScreen(hub, settings) { spools = true }
                                 else -> SettingsScreen(hub, settings) { editing = true }
                             }
                         }
@@ -271,7 +273,8 @@ fun UpdateButtons(hub: Hub, r: Release, more: @Composable () -> Unit = {}) {
 }
 
 @Composable
-private fun PrinterScreen(hub: Hub, settings: Settings, onFull: () -> Unit, onEdit: () -> Unit) {
+private fun PrinterScreen(hub: Hub, settings: Settings, onFull: () -> Unit, onSpools: () -> Unit, onLayers: () -> Unit, onEdit: () -> Unit) {
+    val books by hub.books.collectAsStateWithLifecycle()
     val link by hub.client.link.collectAsStateWithLifecycle()
     val st by hub.client.status.collectAsStateWithLifecycle()
     val trays by hub.client.trays.collectAsStateWithLifecycle()
@@ -282,7 +285,7 @@ private fun PrinterScreen(hub: Hub, settings: Settings, onFull: () -> Unit, onEd
     var askStop by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         when (val l = link) { is Link.Retrying -> Notice(l.reason, "Connection settings" to onEdit); is Link.Blocked -> Notice(l.reason, "Connection settings" to onEdit); else -> {} }
-        UpdateCard(hub, settings)
+        UpdateCard(hub, settings); TimerCard(hub)
         val s = st; val panes = room().panes
         if (s == null) { if (settings.showCamera) Box(Modifier.widthIn(max = 900.dp)) { CameraCard(hub, settings, onFull) }; return@Column }
         @Composable fun Main() {
@@ -290,7 +293,7 @@ private fun PrinterScreen(hub: Hub, settings: Settings, onFull: () -> Unit, onEd
         if (link !is Link.Online) Text("Showing the last known values.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (s.errorCodes.isNotEmpty()) Notice("The printer reports code ${s.errorCodes.joinToString()}. Check its screen for details.")
         WatchCard(hub, settings, s)
-        JobPanel(hub, settings, s, can, busy) { askStop = true }
+        JobPanel(hub, settings, s, can, busy, onLayers) { askStop = true }
         }
         @Composable fun Side() {
         Panel {
@@ -314,7 +317,7 @@ private fun PrinterScreen(hub: Hub, settings: Settings, onFull: () -> Unit, onEd
             }
         }
         if (trays.isNotEmpty()) Panel {
-            Text("Canvas", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Row(verticalAlignment = Alignment.CenterVertically) { Text("Canvas", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold); TextButton(onSpools) { Text("Spools") } }
             trays.forEach { t ->
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Swatch(if (t.loaded) t.color else "", 32)
@@ -322,7 +325,7 @@ private fun PrinterScreen(hub: Hub, settings: Settings, onFull: () -> Unit, onEd
                         Text("Slot ${t.slot}")
                         Text(if (t.loaded) t.name.ifBlank { t.type.ifBlank { "Unknown filament" } } else "Empty", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
                     }
-                    if (t.active) Text("In use", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                    Column(horizontalAlignment = Alignment.End) { if (t.active) Text("In use", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold); if (t.loaded) books.inSlot(t.slot)?.let { Text("${grams(it.left)} left", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium) } }
                 }
             }
         }
@@ -382,7 +385,7 @@ private fun WatchCard(hub: Hub, settings: Settings, s: PrinterStatus) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun JobPanel(hub: Hub, settings: Settings, s: PrinterStatus, can: Boolean, busy: Set<String>, onStop: () -> Unit) = Panel {
+private fun JobPanel(hub: Hub, settings: Settings, s: PrinterStatus, can: Boolean, busy: Set<String>, onLayers: () -> Unit, onStop: () -> Unit) = Panel {
     Row(verticalAlignment = Alignment.Bottom) {
         Column(Modifier.weight(1f)) {
             Text(s.stateLabel, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
@@ -416,6 +419,7 @@ private fun JobPanel(hub: Hub, settings: Settings, s: PrinterStatus, can: Boolea
             }
         }
     }
+    if (s.fileName.isNotBlank()) OutlinedButton(onLayers, Modifier.fillMaxWidth().height(48.dp)) { Text("Watch the layers in 3D") }
     if (settings.stats) StatsBlock(hub)
     AlertsPrompt(hub, settings)
 }

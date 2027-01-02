@@ -18,9 +18,25 @@ Lantern is a personal project. It isn't made by or affiliated with Elegoo.
 
 <img src="docs/alert.png" alt="Print finished notification" width="560">
 
+### New in 0.9.0
+
+| Watch the layers in 3D | Move models by hand |
+|---|---|
+| ![Two parts at layer 34 of 110, solid below and see-through above](docs/layers.png) | ![Dragging two parts around the plate](docs/move.png) |
+| **Finished layers are solid and the rest is see-through.** It follows the printer, or drag the slider to look around. | **Drag parts where you want them.** Anything that overlaps turns red, and you can't slice until it's fixed. |
+
+| Spool tracking | Print timer |
+|---|---|
+| ![Canvas slots with 580, 627 and 700 grams left](docs/spools.png) | ![Print timer card saying the print starts around 6:50 AM and should finish around 7:28 AM](docs/timer.png) |
+| **See what's left on each spool and what prints cost.** Lantern warns you when a spool is too short. | **Pick when a print starts or finishes.** If anything changed since you set it, it won't start, and it tells you why. |
+
+- **Spools:** tap Spools on the Canvas card and add what you have loaded. Counting starts with the next print that finishes. The weights come from the slicer, so they're close, not exact.
+- **Layers:** works right away for prints sent from Lantern 0.9 or newer. For others, Lantern can copy the file from the printer first. Copying during a print hasn't been tested much.
+- **Timer:** your phone starts the print, so keep it on, charged and on your Wi-Fi. Android asks you to allow alarms the first time. Only set it for times when someone is home.
+
 ### Live print stats
 
-New in 0.8.1: see how fast the head is moving, how high the print is, and how much plastic is coming out, with a graph of the last 3 minutes.
+See how fast the head is moving, how high the print is, and how much plastic is coming out, with a graph of the last 3 minutes.
 
 <img src="docs/stats.png" alt="Live stats during a real print: 30 mm/s head speed, 6.6 mm height, 4.9 cubic millimeters per second flow, and a graph" width="420">
 
@@ -28,7 +44,7 @@ Flow is worked out from the filament the printer feeds, so it can't tell if the 
 
 ### Desktop mode and tablets
 
-New in 0.8.0: Lantern fills a big screen. Connect a phone that has Android desktop mode to a monitor or TV, or use a tablet, and the plate sits next to the settings.
+Lantern fills a big screen. Connect a phone that has Android desktop mode to a monitor or TV, or use a tablet, and the plate sits next to the settings.
 
 <img src="docs/desktop.png" alt="Wide layout with the 3D plate on the left, a right-click menu on the model, and slicer settings on the right" width="800">
 
@@ -73,6 +89,9 @@ All three were sliced on the phone:
 
 - Live camera, temperatures, fans, speed, pause and stop
 - Live head speed, height, extrusion speed and flow while printing
+- A live 3D view of the print, layer by layer
+- A print timer that starts a print later, or aims for it to finish at a time you pick
+- Spool tracking, with the grams and cost of each print
 - Alerts with a camera picture when a print finishes, pauses or needs attention
 - Spaghetti detection that runs on your phone (test)
 - A notice when a new version of Lantern is out
@@ -81,7 +100,7 @@ All three were sliced on the phone:
 - Slicing on the phone with ElegooSlicer's own engine and presets, from STL, OBJ, 3MF and zip files
 - 289 filament presets: Elegoo's own, generic ones, and brands such as Bambu, Polymaker, Overture, SUNLU and eSUN
 - Presets for 0.2, 0.4, 0.6 and 0.8 mm nozzles
-- Several models on a plate, supports, brims, auto orient, and most of the desktop slicer's settings
+- Several models on a plate that you can drag around, supports, brims, auto orient, and most of the desktop slicer's settings
 - Up to 4 colors, from a slot per model, a 3MF's parts, or color changes at a height
 - Plain-language help for 3D printing terms, which you can turn off
 

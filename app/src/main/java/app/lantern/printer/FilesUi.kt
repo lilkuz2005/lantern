@@ -184,6 +184,7 @@ fun FileSheet(hub: Hub, settings: Settings, file: PrintFile, onClose: () -> Unit
     var picks by remember(file.name, loaded.map { it.color to it.type }) { mutableStateOf(matchSlots(file.colors, trays)) }
     var confirmDelete by remember { mutableStateOf(false) }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { it?.let { to -> hub.saveFile(file, to) } }
+    var timer by remember { mutableStateOf(false) }; val need = remember(file.name, file.size) { hub.split(file) }
     ModalBottomSheet(onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = MaterialTheme.colorScheme.surfaceContainer) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -214,12 +215,15 @@ fun FileSheet(hub: Hub, settings: Settings, file: PrintFile, onClose: () -> Unit
                     }
                     if (!auto && picks.values.groupBy { it.slot }.any { it.value.size > 1 }) Text("Two colors are set to the same slot, so they'll look the same.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
                 } else if (loaded.isNotEmpty()) Text("This file doesn't list its colors, so the printer will choose the slots.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (need != null && !(canMap && auto)) SpoolCheck(hub, need.mapIndexedNotNull { tool, g -> (if (canMap) picks[tool]?.slot else if (trays.isEmpty()) 0 else null)?.let { it to g } })
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 ToggleRow("Level the bed first", "Adds a few minutes", settings.leveling) { v -> hub.update { it.copy(leveling = v) } }
                 ToggleRow("Record a timelapse", null, settings.timelapse) { v -> hub.update { it.copy(timelapse = v) } }
                 val ready = st?.canStart == true && link is Link.Online
                 Text(if (ready) "Make sure the build plate is empty and in place." else "You can start this when the printer is ready.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Button({ hub.print(storage, file, if (canMap && !auto) picks else null) }, Modifier.fillMaxWidth().height(52.dp), enabled = ready && "start" !in busy) { Text(if ("start" in busy) "Starting" else "Start print") }
+                OutlinedButton({ timer = true }, Modifier.fillMaxWidth().height(48.dp), enabled = ready && "start" !in busy) { Text("Print timer") }
+                if (timer) TimerDialog(hub, settings, storage, file, if (canMap && !auto) picks else null) { timer = false }
                 // The printer only hands out files from its own storage.
                 if (storage == "local") OutlinedButton({ save.launch(file.name.substringAfterLast('/')) }, Modifier.fillMaxWidth().height(48.dp), enabled = link is Link.Online && "save" !in busy) { Text(if ("save" in busy) "Saving" else "Save a copy") }
                 TextButton({ confirmDelete = true }, Modifier.align(Alignment.CenterHorizontally), enabled = link is Link.Online && "delete" !in busy, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Delete file") }
@@ -232,7 +236,8 @@ fun FileSheet(hub: Hub, settings: Settings, file: PrintFile, onClose: () -> Unit
 }
 
 @Composable
-fun HistoryScreen(hub: Hub, settings: Settings) {
+fun HistoryScreen(hub: Hub, settings: Settings, onSpools: () -> Unit) {
+    val books by hub.books.collectAsStateWithLifecycle(); var bill by remember { mutableStateOf<Bill?>(null) }; bill?.let { BillDialog(hub, it) { bill = null } }
     val h by hub.history.collectAsStateWithLifecycle()
     val link by hub.client.link.collectAsStateWithLifecycle()
     val busy by hub.busy.collectAsStateWithLifecycle()
@@ -249,6 +254,7 @@ fun HistoryScreen(hub: Hub, settings: Settings) {
                     Fact("Print time", duration(list.sumOf { it.seconds ?: 0 }), Modifier.weight(1.3f))
                     IconButton({ hub.loadHistory() }, enabled = online && !h.loading) { Icon(painterResource(R.drawable.ic_refresh), "Refresh history") }
                 }
+                OutlinedButton(onSpools, Modifier.fillMaxWidth().height(48.dp)) { Text("Spools and costs") }
             }
         }
         if (h.loading) wide { LinearProgressIndicator(Modifier.fillMaxWidth()) }
@@ -262,6 +268,7 @@ fun HistoryScreen(hub: Hub, settings: Settings) {
                     val result = when (p.result) { 1 -> "Finished"; 2, 3 -> "Stopped early"; 4 -> "Printing"; 5 -> "Paused"; else -> "Unknown result" }
                     Text(listOfNotNull(result, p.seconds?.let(::duration), p.begin.takeIf { it > 0 }?.let { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(it * 1000)) }).joinToString(", "),
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    books.bills.find { it.id == p.id }?.let { b -> Text(said(b).replaceFirstChar(Char::uppercase), Modifier.clickable { bill = b }.padding(vertical = 4.dp), style = MaterialTheme.typography.bodyMedium, color = if (b.open) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant) }
                     if (p.videoState == 2 && p.videoUrl.startsWith("video/")) TextButton({ hub.saveVideo(p) }, enabled = online && "save" !in busy, contentPadding = PaddingValues(0.dp)) { Text(if ("save" in busy) "Saving" else "Save timelapse") }
                     if (p.videoState == 1 && p.videoUrl.startsWith("picture/") && !settings.locked) TextButton({ hub.makeVideo(p) }, enabled = online && "video" !in busy, contentPadding = PaddingValues(0.dp)) { Text("Make timelapse video") }
                 }

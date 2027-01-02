@@ -69,6 +69,7 @@ val SHORTCUTS: List<Pair<String, List<Shortcut>>> = listOf(
         Shortcut("M", "Mirror", KeyEvent.KEYCODE_M),
         Shortcut("A", "Auto orient", KeyEvent.KEYCODE_A),
         Shortcut("L", "Lay on a side", KeyEvent.KEYCODE_L),
+        Shortcut("G", "Move by hand. Arrow keys move 1 mm, or 10 with Shift.", KeyEvent.KEYCODE_G),
         Shortcut("Ctrl + Enter", "Slice", KeyEvent.KEYCODE_ENTER, KeyEvent.META_CTRL_ON)),
     "Looking at the plate" to listOf(
         Shortcut("0", "Reset the view", KeyEvent.KEYCODE_0),
@@ -85,7 +86,7 @@ fun ShortcutsDialog(onClose: () -> Unit) = AlertDialog(onClose, title = { Text("
     Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         @Composable fun Line(a: String, b: String) = Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) { Text(a, Modifier.width(112.dp), fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface); Text(b, Modifier.weight(1f)) }
         @Composable fun Head(t: String) = Text(t, Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
-        Head("Mouse on the plate"); Line("Left drag", "Turn the view"); Line("Right drag", "Move the view. Shift + left drag works too."); Line("Wheel", "Zoom"); Line("Right click", "Menu for a model")
+        Head("Mouse on the plate"); Line("Left drag", "Turn the view"); Line("Right drag", "Move the view. Shift + left drag works too."); Line("Wheel", "Zoom"); Line("Right click", "Menu for a model"); Line("Move by hand", "Left drag on a model moves it")
         Head("Touch on the plate"); Line("One finger", "Turn the view"); Line("Two fingers", "Zoom and move"); Line("Long press", "Menu for a model")
         SHORTCUTS.forEach { (g, l) -> Head(g); l.forEach { Line(it.keys, it.what) } }
     }

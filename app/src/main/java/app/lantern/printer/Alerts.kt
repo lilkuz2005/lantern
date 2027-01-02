@@ -29,6 +29,10 @@ object Alerts {
             .apply { if (!paused && canPause) addAction(Notification.Action.Builder(null, "Pause print", toService(ctx, PAUSE)).build()) }
             .addAction(Notification.Action.Builder(null, if (paused) "Not a problem, resume" else "Not a problem", toService(ctx, FINE)).build()).build())
     }
+    /** Stays up while a print is waiting to start by itself. */
+    fun timer(ctx: Context, t: TimedPrint) = channels(ctx).notify(5, Notification.Builder(ctx, PROGRESS).setSmallIcon(R.drawable.ic_stat).setContentTitle("${niceName(t.name)} starts around ${clock(t.at)}").setContentText("Keep this phone on and on your Wi-Fi.")
+        .setContentIntent(open(ctx)).setOngoing(true).setOnlyAlertOnce(true).addAction(Notification.Action.Builder(null, "Cancel", TimerReceiver.cancelIntent(ctx)).build()).build())
+    fun clearTimer(ctx: Context) = (ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(5)
     fun clearFailure(ctx: Context) = (ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(3)
     const val PAUSE = "app.lantern.printer.PAUSE"; const val FINE = "app.lantern.printer.FINE"
 
@@ -55,9 +59,11 @@ class PrintMonitorService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) { Alerts.PAUSE -> hub.watch.pause(); Alerts.FINE -> hub.watch.dismiss() }
         // A button on an old alert, after the print ended: nothing left to watch.
-        if (intent?.action != null && !running) { stopSelf(); return START_NOT_STICKY }
+        val timer = intent?.action == TimerReceiver.FIRE; if (timer) hub.timing.value = true
+        if (intent?.action != null && !running && !timer) { stopSelf(); return START_NOT_STICKY }
         Alerts.channels(this)
         startForeground(1, current(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+        if (timer) scope.launch { hub.runTimer() }
         if (running) return START_NOT_STICKY
         running = true
         hub.monitoring = true
@@ -66,8 +72,8 @@ class PrintMonitorService : Service() {
         lock = (getSystemService(Context.POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "lantern:print").apply { setReferenceCounted(false); acquire(72 * 3600_000L) }
         scope.launch {
             var shown = ""
-            combine(hub.client.status, hub.client.link, hub.settings) { s, l, set -> Triple(s, l, set) }.collect { (s, l, set) ->
-                if (!set.alerts || l is Link.Blocked || (s != null && l is Link.Online && !s.jobActive && s.phase != Phase.Busy)) { stopSelf(); return@collect }
+            combine(hub.client.status, hub.client.link, hub.settings, hub.timing) { s, l, set, t -> Triple(s, l, set) to t }.collect { (now, t) -> val (s, l, set) = now
+                if (!t && (!set.alerts || l is Link.Blocked || (s != null && l is Link.Online && !s.jobActive && s.phase != Phase.Busy))) { stopSelf(); return@collect }
                 if (s == null) return@collect
                 val key = describe(s, l).toString()
                 if (key != shown) { shown = key; (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(1, current()) }
@@ -89,7 +95,8 @@ class PrintMonitorService : Service() {
         if (l !is Link.Online) "Reconnecting to the printer" else listOfNotNull(s.stateLabel, timeLeft(s.remainingSec, s.progress)?.let { if (s.remainingSec!! > 0) "$it left" else "almost done" }).joinToString(", ")
 
     private fun current(): Notification {
-        val s = hub.client.status.value ?: return build("Watching your print", "", null)
+        val s = hub.client.status.value ?: return build(if (hub.timing.value) "Starting your timed print" else "Watching your print", "", null)
+        if (hub.timing.value) return build("Starting your timed print", "", null)
         val (title, text) = describe(s, hub.client.link.value)
         return build(title, text, s.progress)
     }

@@ -1,5 +1,14 @@
 # Change log
 
+## 0.9.0 (January 2, 2027)
+
+**New**
+- Spool tracking. Add your spools with their weight and price, and Lantern takes off what each print used, going by the printer's own history. It shows the cost before you print and warns you when a spool is too short. A print that's stopped early counts for the part that was done.
+- Live layers. See the running print in 3D up to the layer the printer is on, with the rest shown see-through. Lantern keeps the last 12 files you sent so this works right away, and can copy others from the printer.
+- Move models by hand. Drag them around the plate, turn them 15 degrees at a time, or use the arrow keys. Overlapping models turn red and can't be sliced. The front right corner, where the printer can't print, is checked too.
+- Print timer. Start a print at a set time, or aim for it to finish at one. It doesn't start if the printer is busy or shows an error, something else was printed, the filament changed, or the file is gone or different.
+- Two new permissions for the timer: alarms, which Android asks about, and starting after a reboot, so the timer isn't lost.
+
 ## 0.8.1 (December 31, 2026)
 
 **New**

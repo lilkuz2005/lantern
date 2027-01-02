@@ -28,7 +28,7 @@ object M3 {
 }
 
 /** Box (minX, minY, minZ, maxX, maxY, maxZ) in mm and the area in mm2 that hangs over nothing. */
-class Shape(val box: FloatArray, val overhang: Float)
+class Shape(val box: FloatArray, val overhang: Float, /** Its outline from above, counterclockwise and bulging outward everywhere. */ val hull: List<FloatArray> = corners(box))
 
 /** Triangles ready for the screen: 3 floats of position and 4 bytes of normal per corner. */
 class Mesh(val data: ByteBuffer, val triangles: Int, parts: List<Int> = emptyList()) {
@@ -49,7 +49,16 @@ class Mesh(val data: ByteBuffer, val triangles: Int, parts: List<Int> = emptyLis
             // Facing down more steeply than about 50 degrees, and not lying on the plate.
             if (l > 0 && side * nz / l < -0.77f && (v[2] + v[5] + v[8]) / 3 > b[2] + 0.6f) hang += l / 2
         }
-        return Shape(b, hang.toFloat())
+        // The outline only needs the leftmost and rightmost point of each thin strip, which keeps this quick for millions of triangles.
+        val rows = 512; val deep = (b[4] - b[1]).coerceAtLeast(1e-6f); val left = arrayOfNulls<FloatArray>(rows); val right = arrayOfNulls<FloatArray>(rows); val ends = arrayOfNulls<FloatArray>(2)
+        for (i in 0 until triangles * 3) {
+            val x0 = data.getFloat(i * 16); val y0 = data.getFloat(i * 16 + 4); val z0 = data.getFloat(i * 16 + 8)
+            val x = m[0] * x0 + m[1] * y0 + m[2] * z0; val y = m[3] * x0 + m[4] * y0 + m[5] * z0; val r = ((y - b[1]) / deep * (rows - 1)).toInt().coerceIn(0, rows - 1)
+            left[r].let { if (it == null) left[r] = floatArrayOf(x, y) else if (x < it[0]) { it[0] = x; it[1] = y } }
+            right[r].let { if (it == null) right[r] = floatArrayOf(x, y) else if (x > it[0]) { it[0] = x; it[1] = y } }
+            if (y == b[1]) ends[0] = floatArrayOf(x, y) else if (y == b[4]) ends[1] = floatArrayOf(x, y)
+        }
+        return Shape(b, hang.toFloat(), outline(left.filterNotNull() + right.filterNotNull() + ends.filterNotNull()).ifEmpty { corners(b) })
     }
     /** Which way the surface faces where a ray first meets the model, then how far away that is, or null for a miss. The model is turned by [m], then moved by [move]. */
     fun facing(m: FloatArray, move: FloatArray, from: FloatArray, dir: FloatArray): FloatArray? {
@@ -113,13 +122,16 @@ class Lines {
 /** The sliced print: [outside] is what you'd see from outside; [inside] is shown only for the layer you're looking at. */
 class Preview(val outside: Lines, val inside: Lines, val heights: FloatArray) {
     val layers get() = heights.size
+    /** Twice the distance from the middle of the plate to the farthest line, or the height if that's more. */
+    val span by lazy { val d = outside.data.duplicate().order(ByteOrder.nativeOrder()); var far = 0; for (i in 0 until outside.size) { far = maxOf(far, abs(d.getShort(i * 8) - 12800), abs(d.getShort(i * 8 + 2) - 12800)) }; maxOf(far / 50f, heights.last()) }
     companion object {
         /** The CC2 presets write relative extrusion (M83) and straight moves only. */
-        fun read(f: File): Preview {
+        fun read(f: File): Preview = f.inputStream().use(::read)
+        fun read(f: InputStream): Preview {
             val out = Lines(); val ins = Lines(); val heights = ArrayList<Float>(); var done = 0
             var x = 0f; var y = 0f; var z = 0f; var part: Part? = null; var started = false; var tool = 0
             fun close() { out.endLayer(); ins.endLayer(); done++ }
-            f.bufferedReader(Charsets.ISO_8859_1).buffered(1 shl 16).use { r ->
+            f.reader(Charsets.ISO_8859_1).buffered(1 shl 16).let { r ->
                 while (true) {
                     val l = r.readLine() ?: break
                     if (l.isEmpty()) continue
@@ -154,7 +166,7 @@ class Preview(val outside: Lines, val inside: Lines, val heights: FloatArray) {
                 }
             }
             if (started) close()
-            if (done == 0 || out.size == 0) throw IOException("The sliced file has no layers.")
+            if (done == 0 || out.size == 0) throw IOException("This file doesn't say where its layers are.")
             while (heights.size < done) heights += heights.lastOrNull() ?: 0f
             out.done(); ins.done()
             return Preview(out, ins, heights.toFloatArray())
@@ -193,15 +205,17 @@ fun arrange(feet: List<Foot>): Arranged {
     return Arranged(best!!, bestSpan <= 250f)
 }
 
-/** Whether a line of sight passes through a box; a quick check before looking at every triangle. */
-fun crosses(from: FloatArray, dir: FloatArray, min: FloatArray, max: FloatArray): Boolean {
+/** How far along a line of sight a box begins, or null when the line misses it. */
+fun enters(from: FloatArray, dir: FloatArray, min: FloatArray, max: FloatArray): Float? {
     var near = 0f; var far = Float.MAX_VALUE
     for (k in 0..2) {
-        if (abs(dir[k]) < 1e-9f) { if (from[k] < min[k] || from[k] > max[k]) return false; continue }
+        if (abs(dir[k]) < 1e-9f) { if (from[k] < min[k] || from[k] > max[k]) return null; continue }
         val a = (min[k] - from[k]) / dir[k]; val b = (max[k] - from[k]) / dir[k]; near = maxOf(near, minOf(a, b)); far = minOf(far, maxOf(a, b))
     }
-    return near <= far
+    return near.takeIf { it <= far }
 }
+/** A quick check before looking at every triangle. */
+fun crosses(from: FloatArray, dir: FloatArray, min: FloatArray, max: FloatArray) = enters(from, dir, min, max) != null
 
 /** What a file really is, from its first bytes and length, for downloads that lost their proper name. Zips and 3MFs both come back as "zip". */
 fun sniff(head: ByteArray, length: Long): String? {

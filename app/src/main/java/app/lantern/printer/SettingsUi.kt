@@ -166,7 +166,7 @@ fun SettingsScreen(hub: Hub, s: Settings, onEdit: () -> Unit) {
 
 /** Turns alerts on or off, asking for the notification permission when it is needed. */
 @Composable
-private fun rememberAlertsSetter(hub: Hub): (Boolean) -> Unit {
+fun rememberAlertsSetter(hub: Hub): (Boolean) -> Unit {
     val ctx = LocalContext.current
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) hub.update { it.copy(alerts = true) } else hub.say("Allow notifications for Lantern in your phone's settings first.")

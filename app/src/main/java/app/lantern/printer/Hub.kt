@@ -53,6 +53,7 @@ data class SliceState(
     val items: List<Item> = emptyList(), val picked: Int = 0, val laying: Boolean = false, val busy: String? = null, val adding: Boolean = false, val times: Map<String, Double> = emptyMap(),
     val seconds: Int = 0, val grams: Double = 0.0, val meters: Double = 0.0, val supports: Boolean = false, val notes: List<String> = emptyList(), val preview: Preview? = null,
     val changes: List<Change> = emptyList(), val swaps: Int = 0, val swapSeconds: Int = 0, val flushed: Double = 0.0, val usedGrams: List<Double> = emptyList(),
+    /** Where things were put by hand, by [Stand.key], or null while Lantern lines them up. */ val hand: Map<Int, FloatArray>? = null, val moving: Boolean = false,
 ) {
     /** The one color everything starts in, or null. Changing color at a height only works then. */
     val solo get() = items.flatMap { it.inks }.distinct().singleOrNull()
@@ -68,7 +69,15 @@ data class SliceState(
     val title get() = if (items.size > 1) "${items.size} models" else items.firstOrNull()?.name ?: name
     val fileName get() = (items.firstOrNull()?.name ?: name) + if (items.size > 1) " and ${items.size - 1} more" else ""
     /** Tree supports spread sideways, so models that need them get more room. */
-    private val arranged: Arranged by lazy { arrange(items.flatMap { i -> List(i.copies) { Foot(i.size[0], i.size[1], if (i.hangs && options.set["enable_support"] == "1") 17.5f else 4f) } } + listOfNotNull(room)) }
+    val stands: List<Stand> by lazy { items.flatMap { i ->
+        val b = i.shape.box; val x = (b[0] + b[3]) / 2; val y = (b[1] + b[4]) / 2; val hull = i.shape.hull.map { floatArrayOf(it[0] - x, it[1] - y) }
+        val foot = Foot(i.size[0], i.size[1], if (i.hangs && options.set["enable_support"] == "1") 17.5f else 4f); List(i.copies) { Stand(Stand.key(i.id, it), foot, hull) } } + listOfNotNull(room?.let { Stand.box(Stand.TOWER, it) }) }
+    private val arranged: Arranged by lazy { hand?.let { h -> byHand!!.let { Arranged(it.at, it.fits) } } ?: arrange(stands.map { it.foot }) }
+    val byHand: Placed? by lazy { hand?.let { place(stands, it) } }
+    /** Names of the models with the given keys, for messages. */
+    fun named(keys: Set<Int>) = keys.map { k -> if (k == Stand.TOWER) "the tower" else items.find { it.id == k / 100 }?.name ?: "a model" }.distinct()
+    /** Everything where it stands now, so moving one thing leaves the rest alone. */
+    fun held(): Map<Int, FloatArray> = stands.mapIndexed { n, s -> s.key to arranged.at[n] }.toMap()
     fun spots(i: Item): List<FloatArray> { val from = items.takeWhile { it.id != i.id }.sumOf { it.copies }; return arranged.at.subList(from, from + i.copies) }
     val placed get() = items.isNotEmpty() && arranged.fits
     val fits get() = items.isNotEmpty() && items.all { it.fits } && inks.size <= 4 && placed
@@ -152,6 +161,18 @@ class Hub(private val app: Application) {
 
     /** What the head is doing, only while something is really printing. */
     val stats = MutableStateFlow<LiveStats?>(null)
+    val sent = Sent(File(app.filesDir, "sent"))
+    private val _layers = MutableStateFlow(LayersState())
+    val layers: StateFlow<LayersState> = _layers.asStateFlow()
+    private val bookPrefs = app.getSharedPreferences("books", Context.MODE_PRIVATE)
+    private val _books = MutableStateFlow(Books.load(bookPrefs))
+    val books: StateFlow<Books> = _books.asStateFlow()
+    private val timerPrefs = app.getSharedPreferences("timer", Context.MODE_PRIVATE)
+    private val _timer = MutableStateFlow(TimedPrint.read(timerPrefs.getString("job", null)))
+    /** The print waiting to start by itself. */
+    val timer: StateFlow<TimedPrint?> = _timer.asStateFlow()
+    /** True while a timed print is being started. */
+    val timing = MutableStateFlow(false)
     val watch = Watch(app, this, scope)
     val updates = Updates(app.getSharedPreferences("updates", Context.MODE_PRIVATE), scope, ::note)
 
@@ -175,6 +196,8 @@ class Hub(private val app: Application) {
                     }
                 }
                 if (prev?.jobActive == true && !s.jobActive) chosenSpeed.value = null
+                if (s.jobActive) { ends[s.fileName] = s.progress / 100f; client.trays.value.find { it.active }?.let { lastSlot = it.slot } }
+                else if (prev?.jobActive == true) settle(s.fileName)
                 prev = s
                 maybeMonitor()
             }
@@ -184,7 +207,7 @@ class Hub(private val app: Application) {
     init {
         val meter = FlowMeter()
         scope.launch { client.motion.collect { m -> if (client.status.value?.phase == Phase.Active) stats.value = meter.add(m) else if (stats.value != null) { meter.clear(); stats.value = null } } }
-        scope.launch { client.link.collect { if (it !is Link.Online) stats.value = null } }
+        scope.launch { client.link.collect { if (it !is Link.Online) stats.value = null else settle(null) } }
     }
 
     private fun load(): PrinterConfig? {
@@ -204,7 +227,7 @@ class Hub(private val app: Application) {
 
     // --- connection lifetime ---
 
-    fun start() { visible = true; connect(); maybeMonitor(); if (settings.value.updates) updates.opened() }
+    fun start() { visible = true; connect(); rearm(); maybeMonitor(); if (settings.value.updates) updates.opened() }
     fun connect() {
         stopJob?.cancel()
         val c = _config.value ?: return
@@ -218,7 +241,7 @@ class Hub(private val app: Application) {
         stopJob?.cancel()
         stopJob = scope.launch {
             delay(3000)
-            _upload.first { it == null }
+            _upload.first { it == null }; settleJob?.join()
             if (visible || monitoring) return@launch
             linkJob?.cancelAndJoin(); linkJob = null; prev = null
         }
@@ -256,8 +279,119 @@ class Hub(private val app: Application) {
     fun print(storage: String, file: PrintFile, slots: Map<Int, Tray>?) = act("start", "Print started") {
         if (client.status.value?.canStart != true) throw IOException("The printer isn't ready to start a print.")
         val s = settings.value
+        begun(file, slots)
         client.startPrint(storage, file.name, s.leveling, s.timelapse, slots)
         openFile.value = null
+        if (_timer.value != null) { cancelTimer(); say("Print started. Your print timer is off, because the plate won't be empty.") }
+    }
+
+    // --- spools ---
+
+    private val ends = HashMap<String, Float>(); private var lastSlot: Int? = null; private var settleJob: Job? = null
+    private fun books(f: (Books) -> Books) { _books.update(f); _books.value.save(bookPrefs) }
+    fun saveSpool(s: Spool) { books { it.put(s) }; settle(null) }
+    fun dropSpool(s: Spool) = books { it.drop(s.id) }
+    fun saveBill(b: Bill) = books { it.rewrite(b) }
+    /** How many grams each color of a file needs, when that's known. */
+    fun split(f: PrintFile): List<Double>? = sent.find(f.name, f.size)?.grams?.takeIf { it.isNotEmpty() } ?: f.grams?.takeIf { f.colors.map { c -> c.tool }.distinct().size <= 1 }?.let(::listOf)
+    /** Written down as a print starts, because the printer's history only keeps its name and times. */
+    private fun begun(f: PrintFile, slots: Map<Int, Tray>?) = books { b -> b.copy(begun = (listOf(Begun(f.name, split(f).orEmpty(), slots?.mapValues { it.value.slot }.orEmpty())) + b.begun.filter { !Books.same(it.name, f.name) }).take(30)) }
+    /** Takes finished prints off the rolls, going by the printer's own history. That way prints Lantern never saw still count. After a print, [wait] is its name: the printer needs a moment to write it down. */
+    private fun settle(wait: String?) {
+        if (_books.value.spools.isEmpty() || (wait == null && settleJob?.isActive == true)) return
+        settleJob?.cancel(); settleJob = scope.launch {
+            for (pause in if (wait == null) listOf(1500L) else listOf(4000L, 12_000L, 30_000L)) {
+                delay(pause)
+                try {
+                    val h = client.history(); _history.update { HistoryState(items = h) }; val b = _books.value; val new = h.filter { b.seen != null && it.result in 1..3 && it.id !in b.seen }
+                    val files = if (new.isEmpty()) emptyList() else client.listFiles("local")
+                    books { it.settle(h, files, ends.toMap(), lastSlot) }
+                    if (wait == null || new.any { Books.same(it.name, wait) }) break
+                } catch (e: CancellationException) { throw e } catch (e: Exception) { note("Spools: ${e.message}") }
+            }
+        }
+    }
+
+    // --- layers ---
+
+    private var layersJob: Job? = null
+    private fun sizeOf(name: String) = _files.value.files?.find { Books.same(it.name, name) }?.size
+    /** Opens the layers of the print that's running, if they're on the phone. */
+    fun openLayers(name: String) {
+        if (Books.same(_layers.value.name, name) && (_layers.value.preview != null || layersJob?.isActive == true)) return
+        _layers.value = LayersState(name, busy = "Reading the layers"); layersJob?.cancel()
+        layersJob = scope.launch {
+            try {
+                val size = sizeOf(name) ?: try { client.listFiles("local").find { Books.same(it.name, name) }?.size } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
+                val s = withContext(Dispatchers.IO) { sent.find(name, size) }
+                if (s == null) { _layers.value = LayersState(name, ask = size ?: 0); return@launch }
+                show(s)
+            } catch (e: CancellationException) { throw e } catch (e: Throwable) { layersFailed(name, e) }
+        }
+    }
+    private suspend fun show(s: SentFile) { val p = withContext(Dispatchers.IO) { sent.read(s) }; _layers.value = LayersState(s.name, preview = p, colors = s.colors) }
+    private fun layersFailed(name: String, e: Throwable) { note("Layers: ${e.message}"); _layers.value = LayersState(name, error = if (e is OutOfMemoryError) "This print is too detailed to show on this phone." else e.message ?: "Couldn't show the layers.") }
+    /** Copies the file from the printer, for prints that weren't sent from this phone. */
+    fun copyLayers() {
+        val name = _layers.value.name; val size = _layers.value.ask ?: return; val c = _config.value ?: return; _layers.value = LayersState(name, busy = "Copying from the printer")
+        layersJob = scope.launch {
+            val tmp = File(app.cacheDir, "layers.gcode")
+            try {
+                val f = (_files.value.takeIf { it.storage == "local" }?.files ?: client.listFiles("local")).find { Books.same(it.name, name) } ?: throw IOException("This file isn't in the printer's own storage, so its layers can't be shown.")
+                withContext(Dispatchers.IO) { var n = 0L; var shown = 0L
+                    tmp.outputStream().buffered(1 shl 16).use { o -> downloadFile(c.host, ports.http, c.accessCode, f.name, object : OutputStream() {
+                        override fun write(b: Int) { o.write(b); n++ }
+                        override fun write(b: ByteArray, off: Int, len: Int) { o.write(b, off, len); n += len; if (size > 0 && n - shown > size / 50) { shown = n; _layers.update { it.copy(busy = "Copying from the printer, ${(n * 100 / size).coerceAtMost(100)}%") } } }
+                    }) }
+                    if (f.size > 0 && n != f.size) throw IOException("The copy came out incomplete. Try again.")
+                }
+                _layers.update { it.copy(busy = "Reading the layers") }
+                show(withContext(Dispatchers.IO) { sent.keep(f.name, f.colors.sortedBy { it.tool }.map { it.color }, emptyList(), tmp) } ?: throw IOException("Your phone is out of space."))
+            } catch (e: CancellationException) { throw e } catch (e: Throwable) { layersFailed(name, e) } finally { tmp.delete() }
+        }
+    }
+    /** Lets go of the drawing, which can take a lot of memory. */
+    fun closeLayers() { layersJob?.cancel(); _layers.value = LayersState() }
+
+    // --- print timer ---
+
+    val timerAllowed get() = TimerReceiver.allowed(app)
+    fun setTimer(storage: String, file: PrintFile, slots: Map<Int, Tray>?, plan: Plan, done: () -> Unit) = act("timer") {
+        val s = settings.value
+        if (client.status.value?.canStart != true) throw IOException("Wait until the printer is done, then set the timer.")
+        val known = client.history().map { it.id }.toSet() // without this, Lantern couldn't tell whether the plate is still empty
+        val t = TimedPrint(storage, file.name, file.size, file.printSec, plan.start, slots, s.leveling, s.timelapse, known)
+        if (!timerAllowed) throw IOException("Allow alarms for Lantern first.")
+        TimerReceiver.set(app, t.at); keepTimer(t); done(); openFile.value = null
+        say("Starts around ${clock(t.at)}")
+    }
+    private fun keepTimer(t: TimedPrint?) { _timer.value = t; timerPrefs.edit().putString("job", t?.json()).commit(); if (t == null) Alerts.clearTimer(app) else Alerts.timer(app, t) }
+    fun cancelTimer() { TimerReceiver.clear(app); keepTimer(null) }
+    fun missTimer(why: String) { val t = _timer.value ?: return; cancelTimer(); note("Timer: $why"); Alerts.post(app, "${niceName(t.name)} didn't start", why) }
+    /** Sets the alarm again, in case the phone was restarted. */
+    fun rearm() {
+        val t = _timer.value ?: return; if (timing.value) return
+        val now = System.currentTimeMillis()
+        if (now > t.at + 120_000) missTimer("Your phone was off or Android stopped Lantern at that time.") else if (now < t.at) try { TimerReceiver.set(app, t.at); Alerts.timer(app, t) } catch (e: SecurityException) { missTimer("Lantern isn't allowed to set alarms anymore.") }
+    }
+    /** Starts the timed print, or says why not. The timer is used up first, so nothing can ever start it twice. */
+    suspend fun runTimer() {
+        val t = _timer.value; if (t == null) { timing.value = false; return }
+        keepTimer(null); note("Timer: starting ${t.name}")
+        try {
+            connect()
+            withTimeoutOrNull(180_000) { client.link.first { it is Link.Online || it is Link.Blocked } }.let { if (it !is Link.Online) throw IOException("Lantern couldn't reach the printer.") }
+            client.request(PrinterClient.STATUS); if (t.slots != null) withTimeoutOrNull(15_000) { client.trays.first { it.isNotEmpty() } }
+            val files = client.listFiles(t.storage); val why = t.refusal(System.currentTimeMillis(), client.status.value, client.trays.value, files, client.history(), settings.value.locked)
+            if (why != null) throw IOException(why)
+            val f = files.first { it.name == t.name }; begun(f, t.slots)
+            try { client.startPrint(t.storage, t.name, t.leveling, t.timelapse, t.slots) } catch (e: NoAnswerException) { note("Timer: no answer") } // the status below is the real proof
+            withTimeoutOrNull(60_000) { client.status.first { it?.jobActive == true } } ?: throw IOException("The printer didn't confirm that it started. Check on it.")
+            Alerts.post(app, "${niceName(t.name)} is starting", "Your print timer started it. Check that the first layer sticks."); if (visible) say("Your timed print is starting")
+            scope.launch { watch.snapshot()?.let { Alerts.post(app, "${niceName(t.name)} is starting", "Your print timer started it. Check that the first layer sticks.", it) } }
+        } catch (e: CancellationException) { throw e } catch (e: Exception) {
+            note("Timer: ${e.message}"); Alerts.post(app, "${niceName(t.name)} didn't start", e.message ?: "Something went wrong."); if (visible) say("The timed print didn't start. ${e.message}")
+        } finally { timing.value = false }
     }
 
     fun delete(storage: String, file: PrintFile) = act("delete") {
@@ -459,7 +593,7 @@ class Hub(private val app: Application) {
     }
     fun pick(id: Int) { _slice.update { if (it?.step == Step.Ready) it.copy(picked = id, laying = false) else it } }
     fun removeItem(id: Int) { _slice.update { s -> if (s == null || s.items.size < 2 || s.busy != null) s else { s.items.find { it.id == id }?.delete(sliceDir); val left = s.items.filter { it.id != id }; s.copy(items = left, picked = if (s.picked == id) left.last().id else s.picked, laying = false, error = null).settle() } } }
-    private fun hex(c: String?) = c?.removePrefix("#")?.take(6)?.takeIf { it.toIntOrNull(16) != null && it.length == 6 }?.let { "#$it" } ?: "#9AA7B2"
+    fun hex(c: String?) = c?.removePrefix("#")?.take(6)?.takeIf { it.toIntOrNull(16) != null && it.length == 6 }?.let { "#$it" } ?: "#9AA7B2"
     fun options(f: (SliceOptions) -> SliceOptions) {
         _slice.update { s -> if (s == null) null else { val o = f(s.options); s.copy(options = o, error = null).swap(Ink(s.options.filament, s.options.color), Ink(o.filament, o.color)) } }
         _slice.value?.options?.let { o -> update { it.copy(quality = o.quality, filament = o.filament) } }
@@ -507,7 +641,20 @@ class Hub(private val app: Application) {
     fun turn(axis: Int) = reshape { M3.mul(M3.turn(axis, 90), it) }
     fun mirror() = reshape { M3.mul(M3.scale(-1f, 1f, 1f), it) }
     fun reshape(f: (FloatArray) -> FloatArray) = work(null) { f(it.matrix) }
-    fun laying(on: Boolean) { _slice.update { it?.copy(laying = on) } }
+    fun laying(on: Boolean) { _slice.update { it?.copy(laying = on, moving = false) } }
+    fun moving(on: Boolean) { _slice.update { if (it == null || on && it.step != Step.Ready) it else it.copy(moving = on, laying = false) } }
+    /** Puts one thing down somewhere else on the plate. */
+    fun move(key: Int, x: Float, y: Float) { _slice.update { s -> val t = s?.stands?.find { it.key == key }; if (s == null || t == null || s.step != Step.Ready) s else s.copy(hand = s.held() + (key to onPlate(t.foot, x, y)), picked = if (key == Stand.TOWER) s.picked else key / 100, error = null) } }
+    /** Where something being dragged may stand, and 1 as the third number when it would be in the way there. */
+    fun tryMove(key: Int, x: Float, y: Float): FloatArray {
+        val s = _slice.value; val me = s?.stands?.find { it.key == key } ?: return floatArrayOf(x, y, 0f); val to = onPlate(me.foot, x, y); val hull = me.at(to[0], to[1]); val now = s.held()
+        val hit = gap(hull, KEEP_OUT) <= 0 || s.stands.any { o -> o.key != key && now.getValue(o.key).let { p -> kotlin.math.abs(p[0] - to[0]) <= me.reach + o.reach + 1 && kotlin.math.abs(p[1] - to[1]) <= me.reach + o.reach + 1 && gap(hull, o.at(p[0], p[1])) <= 0.3f } }
+        return floatArrayOf(to[0], to[1], if (hit) 1f else 0f)
+    }
+    /** Every copy of the picked model goes the same way. */
+    fun nudge(x: Float, y: Float) { _slice.update { s -> val i = s?.item; if (s == null || i == null || s.step != Step.Ready) s else {
+        val h = s.held(); s.copy(hand = h + (0 until i.copies).associate { c -> val k = Stand.key(i.id, c); k to onPlate(s.stands.first { it.key == k }.foot, h.getValue(k)[0] + x, h.getValue(k)[1] + y) }, error = null) } } }
+    fun lineUp() { _slice.update { it?.copy(hand = null) } }
     /** A tap on the plate: picks a model, or puts the tapped surface of the picked one down when asked to. */
     fun tapped(from: FloatArray, dir: FloatArray) {
         val s = _slice.value ?: return
@@ -539,7 +686,7 @@ class Hub(private val app: Application) {
     fun startSlicing() {
         val s = _slice.value ?: return
         if (s.step != Step.Ready || !s.fits || s.busy != null || measureJob?.isActive == true) return
-        _slice.value = s.copy(step = Step.Slicing, laying = false, progress = 0, text = "Starting", error = null)
+        _slice.value = s.copy(step = Step.Slicing, laying = false, moving = false, progress = 0, text = "Starting", error = null)
         SliceNotice.start(app)
         val t0 = System.currentTimeMillis()
         sliceJob = scope.launch {
@@ -560,13 +707,16 @@ class Hub(private val app: Application) {
     }
     fun editSlice() { if (_slice.value?.step == Step.Slicing) sliceJob?.cancel(); _slice.update { it?.copy(step = Step.Ready, preview = null, progress = 0) } }
     fun closeSlice() { sliceJob?.cancel(); measureJob?.cancel(); _slice.value = null }
-    fun sendSliced() { val s = _slice.value ?: return; send(Incoming(Uri.fromFile(sliced), safeName(s.fileName))) { _slice.value = null } }
+    fun sendSliced() { val s = _slice.value ?: return; send(Incoming(Uri.fromFile(sliced), safeName(s.fileName))) { name ->
+        _slice.value = null; val from = File(app.cacheDir, "sent.gcode")
+        if (sliced.renameTo(from)) withContext(Dispatchers.IO) { try { sent.keep(name, s.inks.map { it.color }, s.usedGrams.takeIf { it.size == s.inks.size } ?: if (s.inks.size == 1) listOf(s.grams) else emptyList(), from) } catch (e: IOException) { note("Keeping the layers: ${e.message}") } finally { from.delete() } }
+    } }
     fun saveSliced(to: Uri) = scope.launch {
         try { withContext(Dispatchers.IO) { app.contentResolver.openOutputStream(to, "wt")!!.use { o -> sliced.inputStream().use { it.copyTo(o) } } }; say("Saved") }
         catch (e: CancellationException) { throw e } catch (e: Exception) { note("Save: ${e.message}"); say("Couldn't save the file.") }
     }.let { }
 
-    fun send(f: Incoming, onSent: () -> Unit = {}) {
+    fun send(f: Incoming, onSent: suspend (String) -> Unit = {}) {
         incoming.value = null
         val c = _config.value ?: return
         if (settings.value.locked) { say("Controls are locked in Settings."); return }
@@ -583,7 +733,7 @@ class Hub(private val app: Application) {
                 note("Sending $name, ${tmp.length()} bytes")
                 uploadGcode(c.host, ports.http, c.accessCode, name, tmp) { p -> _upload.value = Upload(name, p) }
                 say("Sent to the printer")
-                onSent()
+                onSent(name)
                 delay(1000) // it reads the file's details before listing it
                 val list = client.listFiles("local")
                 _files.update { FilesState("local", files = list, disk = it.disk) }

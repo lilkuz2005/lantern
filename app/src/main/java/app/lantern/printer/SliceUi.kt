@@ -42,7 +42,7 @@ fun SliceScreen(hub: Hub, settings: Settings, s: SliceState) {
     var allSettings by remember { mutableStateOf(false) }
     val up by hub.upload.collectAsStateWithLifecycle()
     var layer by remember(s.preview) { mutableIntStateOf((s.preview?.layers ?: 1) - 1) }
-    BackHandler { if (s.laying) hub.laying(false) else when (s.step) { Step.Done -> hub.editSlice(); Step.Preparing -> hub.closeSlice(); else -> leaving = true } }
+    BackHandler { if (s.laying) hub.laying(false) else if (s.moving) hub.moving(false) else when (s.step) { Step.Done -> hub.editSlice(); Step.Preparing -> hub.closeSlice(); else -> leaving = true } }
     val panes = room().panes; var view by remember { mutableStateOf<PlateView?>(null) }
     val plate = remember { movableContentOf<SliceState, Settings, Int> { x, set, l -> Box(Modifier.fillMaxSize()) { Plate(hub, set, x, l) { view = it } } } } // moved, not rebuilt, when the window changes shape
     val ready = s.step == Step.Ready && s.busy == null
@@ -54,6 +54,7 @@ fun SliceScreen(hub: Hub, settings: Settings, s: SliceState) {
             e.plain(KeyEvent.KEYCODE_M) && ready -> { hub.mirror(); true }
             e.plain(KeyEvent.KEYCODE_A) && ready -> { hub.autoOrient(); true }
             e.plain(KeyEvent.KEYCODE_L) && ready -> { hub.laying(!s.laying); true }
+            e.plain(KeyEvent.KEYCODE_G) && ready -> { hub.moving(!s.moving); true }
             v == null -> false
             e.plain(KeyEvent.KEYCODE_0) || e.plain(KeyEvent.KEYCODE_NUMPAD_0) -> { v.reset(); true }
             e.plain(KeyEvent.KEYCODE_7) || e.plain(KeyEvent.KEYCODE_NUMPAD_7) -> { v.look(0f, 90f); true }
@@ -65,6 +66,13 @@ fun SliceScreen(hub: Hub, settings: Settings, s: SliceState) {
     }
     // First, because Enter would otherwise press whichever button has the focus.
     OnKeys(hub, first = true, on = s.step == Step.Ready) { e -> if (e.ctrl(KeyEvent.KEYCODE_ENTER) || e.ctrl(KeyEvent.KEYCODE_NUMPAD_ENTER)) { hub.startSlicing(); true } else false }
+    OnKeys(hub, first = true, on = s.moving && ready) { e -> val far = if (e.isShiftPressed) 10f else 1f
+        if (e.isCtrlPressed || e.isAltPressed) false else when (e.keyCode) {
+            KeyEvent.KEYCODE_DPAD_LEFT -> { hub.nudge(-far, 0f); true }; KeyEvent.KEYCODE_DPAD_RIGHT -> { hub.nudge(far, 0f); true }
+            KeyEvent.KEYCODE_DPAD_UP -> { hub.nudge(0f, far); true }; KeyEvent.KEYCODE_DPAD_DOWN -> { hub.nudge(0f, -far); true }
+            else -> false
+        }
+    }
     OnKeys(hub, first = true, on = s.step == Step.Done) { e ->
         val by = when (e.keyCode) { KeyEvent.KEYCODE_DPAD_UP -> 1; KeyEvent.KEYCODE_DPAD_DOWN -> -1; else -> 0 }
         if (by == 0 || e.isCtrlPressed || e.isAltPressed) false else { layer = (layer + by * if (e.isShiftPressed) 10 else 1).coerceIn(0, (s.preview?.layers ?: 1) - 1); true }
@@ -81,7 +89,8 @@ fun SliceScreen(hub: Hub, settings: Settings, s: SliceState) {
                 if (panes) Row(Modifier.align(Alignment.BottomStart).padding(start = 20.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("Reset view" to { view?.reset() }, "Top" to { view?.look(0f, 90f) }, "Front" to { view?.look(0f, 0f) }).forEach { (n, go) -> FilledTonalButton({ go() }, Modifier.height(48.dp)) { Text(n) } }
                 }
-                if (s.laying) Hint("Tap the side that should sit on the plate") { hub.laying(false) }
+                if (s.moving && s.busy == null) MoveBar(hub, s)
+                else if (s.laying) Hint("Tap the side that should sit on the plate") { hub.laying(false) }
                 else s.busy?.let { Hint(it, if (s.adding) hub::cancelAdding else null) }
             } else Column(Modifier.align(Alignment.Center).padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) { CircularProgressIndicator(); Text(s.text) }
         }
@@ -107,6 +116,18 @@ fun SliceScreen(hub: Hub, settings: Settings, s: SliceState) {
 }
 
 @Composable
+private fun BoxScope.MoveBar(hub: Hub, s: SliceState) = Surface(Modifier.align(Alignment.TopCenter).padding(12.dp), shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest) {
+    Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 4.dp).width(IntrinsicSize.Max)) {
+        Text(if (s.byHand?.touching.isNullOrEmpty()) "Drag a model to move it" else "The red ones touch something", fontWeight = FontWeight.Medium)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton({ hub.reshape { M3.mul(M3.turn(2, 15), it) } }, contentPadding = PaddingValues(0.dp)) { Text("Turn left") }; Spacer(Modifier.width(12.dp))
+            TextButton({ hub.reshape { M3.mul(M3.turn(2, -15), it) } }, contentPadding = PaddingValues(0.dp)) { Text("Turn right") }; Spacer(Modifier.width(12.dp).weight(1f))
+            Button({ hub.moving(false) }) { Text("Done") }
+        }
+    }
+}
+
+@Composable
 private fun BoxScope.Hint(text: String, onCancel: (() -> Unit)?) = Surface(Modifier.align(Alignment.TopCenter).padding(12.dp), shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest) {
     Row(Modifier.heightIn(min = 48.dp).padding(start = 16.dp, end = if (onCancel == null) 16.dp else 4.dp), verticalAlignment = Alignment.CenterVertically) { Text(text, Modifier.weight(1f, false)); onCancel?.let { TextButton(it) { Text("Cancel") } } }
 }
@@ -129,10 +150,11 @@ private fun BoxScope.Plate(hub: Hub, settings: Settings, s: SliceState, layer: I
     AndroidView({ PlateView(it).also(onView) }, Modifier.fillMaxSize().padding(horizontal = 12.dp)) { v ->
         v.colors(back, grid, accent, look)
         v.onPick = if (s.step == Step.Ready) hub::tapped else null
-        v.onMenu = if (free && !s.laying) { x, y -> menu = Offset(x, y) } else null
+        v.onDrag = if (free && s.moving) hub::tryMove else null; v.onDrop = hub::move
+        v.onMenu = if (free && !s.laying && !s.moving) { x, y -> menu = Offset(x, y) } else null
         val p = s.preview
         if (p != null) v.showPreview(p, layer)
-        else v.showModels(s.items.map { i -> PlateView.Draw(i.mesh, i.matrix, i.shape.box, s.spots(i), s.items.size == 1 || i.id == s.item?.id, i.inks.map(s.inks::indexOf)) }, s.used.map { it.z to s.inks.indexOf(it.ink) }, s.towerBox)
+        else v.showModels(s.items.map { i -> PlateView.Draw(i.mesh, i.matrix, i.shape.box, s.spots(i), s.items.size == 1 || i.id == s.item?.id, i.inks.map(s.inks::indexOf), i.id, s.byHand?.touching.orEmpty().filter { it >= 0 && it / 100 == i.id }.map { it % 100 }.toSet()) }, s.used.map { it.z to s.inks.indexOf(it.ink) }, s.towerBox)
     }
     FilledTonalIconButton({ coloring = true }, Modifier.align(Alignment.BottomEnd).padding(end = 20.dp, bottom = 8.dp).size(48.dp)) { Icon(painterResource(R.drawable.ic_palette), "View colors") }
     menu?.let { at -> val i = s.item
@@ -142,6 +164,7 @@ private fun BoxScope.Plate(hub: Hub, settings: Settings, s: SliceState, layer: I
                 if (i != null) {
                     Text(i.name, Modifier.padding(horizontal = 12.dp, vertical = 8.dp).widthIn(max = 240.dp), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Do("Change size") { sizing = true }; Do("Add a copy", s.items.sumOf { it.copies } < 60) { hub.copies(i.copies + 1) }; Do("Auto orient") { hub.autoOrient() }; Do("Lay on a side") { hub.laying(true) }
+                    Do("Move by hand") { hub.moving(true) }
                     Do("Spin a quarter turn") { hub.turn(2) }; Do("Mirror") { hub.mirror() }; HorizontalDivider()
                     Do("Add another model") { add.launch(arrayOf("*/*")) }; if (s.items.size > 1) Do("Remove") { hub.removeItem(i.id) }
                 }
@@ -156,7 +179,7 @@ private val PALETTE = listOf("#F2F2F2" to "White", "#9AA7B2" to "Gray", "#26282B
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Palette(chosen: String, onPick: (String) -> Unit) = FlowRow {
+fun Palette(chosen: String, onPick: (String) -> Unit) = FlowRow {
     PALETTE.forEach { (c, n) -> Box(Modifier.size(48.dp).clip(CircleShape).clickable { onPick(c) }.semantics { contentDescription = n; selected = c == chosen }, contentAlignment = Alignment.Center) {
         if (c == chosen) Box(Modifier.size(42.dp).border(2.5.dp, MaterialTheme.colorScheme.primary, CircleShape)); Swatch(c, 32) } }
 }
@@ -232,6 +255,7 @@ private fun Choices(hub: Hub, s: SliceState, onAll: () -> Unit) {
             s.items.find { !it.fits && it.id != item.id }?.let { Notice("${it.name} is bigger than the 256 mm build space.", "Show it" to { hub.pick(it.id) }) }
             if (!item.fits && item.pieces.size > 1) Notice("This is bigger than the 256 mm build space, but it's made of ${item.pieces.size} separate pieces.", "Separate the pieces" to { hub.separate() })
             else if (!item.fits) Notice("This is bigger than the 256 mm build space.", "Shrink to fit" to { val k = 250f / size.max(); hub.resize(k, k, k) })
+            else if (s.byHand?.touching?.isNotEmpty() == true) s.byHand!!.touching.let { t -> Notice(if (t.size == 1) "${s.named(t)[0].replaceFirstChar(Char::uppercase)} is over the front right corner of the plate, where the printer can't print." else "These touch or overlap: ${s.named(t).joinToString(", ")}. Move them apart first.", "Line them up for me" to { hub.lineUp() }) }
             else if (!s.placed && s.items.all { it.fits }) Notice("Everything together doesn't fit on the plate. Use fewer or make them smaller." + (if (value("enable_support") == "1") " Models with supports need extra room." else "") + if (s.inks.size > 1) " Several colors need room for a tower too." else "")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (s.items.size > 1) s.items.forEach { i -> FilterChip(i.id == item.id, { hub.pick(i.id) }, { Text(i.name + if (i.copies > 1) " ×${i.copies}" else "", Modifier.widthIn(max = 180.dp), maxLines = 1, overflow = TextOverflow.Ellipsis) }) }
@@ -247,7 +271,9 @@ private fun Choices(hub: Hub, s: SliceState, onAll: () -> Unit) {
                 AssistChip(hub::autoOrient, { Text("Auto orient") }); AssistChip({ hub.laying(true) }, { Text("Lay on a side") })
                 AssistChip({ hub.turn(0) }, { Text("Tip forward") }); AssistChip({ hub.turn(1) }, { Text("Tip sideways") }); AssistChip({ hub.turn(2) }, { Text("Spin") }); AssistChip(hub::mirror, { Text("Mirror") })
                 if (!item.matrix.contentEquals(M3.identity)) AssistChip({ hub.reshape { M3.identity } }, { Text("Reset") })
+                AssistChip({ hub.moving(true) }, { Text("Move by hand") }, enabled = s.busy == null); if (s.hand != null) AssistChip(hub::lineUp, { Text("Line up for me") })
             }
+            if (s.byHand?.let { it.fits && it.close.isNotEmpty() } == true) Text("${s.named(s.byHand!!.close).joinToString(" and ").replaceFirstChar(Char::uppercase)} are close together. Their brims or supports could join up.", color = muted, style = MaterialTheme.typography.bodyMedium)
             Stepper("Copies", item.copies.toString(), { hub.copies(item.copies - 1) }, { hub.copies(item.copies + 1) }, item.copies > 1, s.items.sumOf { it.copies } < 60)
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -431,6 +457,8 @@ private fun Result(hub: Hub, settings: Settings, s: SliceState, layer: Int, up: 
             OutlinedButton({ changing = true }, enabled = layer > 0 && s.changes.size < 8) { Text("Change color from this layer") }
         }
         Row { Fact("Time", duration(s.seconds), Modifier.weight(1f)); Fact("Filament", "%.0f g".format(s.grams), Modifier.weight(1f)); Fact("Length", "%.1f m".format(s.meters), Modifier.weight(1f)) }
+        val trays by hub.client.trays.collectAsStateWithLifecycle(); val each = s.usedGrams.takeIf { it.size == s.inks.size } ?: if (s.inks.size == 1) listOf(s.grams) else emptyList()
+        SpoolCheck(hub, each.mapIndexedNotNull { n, g -> (trays.find { it.loaded && hub.ink(it).color.equals(s.inks[n].color, true) }?.slot ?: 0.takeIf { trays.isEmpty() })?.let { it to g } })
         if (s.swaps > 0) {
             if (s.usedGrams.size == s.inks.size) FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) { s.inks.forEachIndexed { n, k -> Text("${inkName(hub, k)}: %.1f g".format(s.usedGrams[n])) } }
             Text("${s.swaps} color change${if (s.swaps == 1) " takes" else "s take"} about ${duration(s.swapSeconds)}, and flushing uses about %.1f g of filament.".format(s.flushed) +
